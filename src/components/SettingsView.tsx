@@ -39,6 +39,7 @@ interface SettingsViewProps {
   onChangeTheme: (nextTheme: ThemeMode) => Promise<void>;
   onToggleSimulatedOffline: () => void;
   onSyncNow: () => Promise<void>;
+  onCleanDuplicates: () => Promise<{ found: number; cleaned: number }>;
   onSaveSettings: (next: StoreSettings) => Promise<void>;
   onRestoreBackup: (snapshot: FullStoreSnapshot) => Promise<void>;
   onDeleteSampleData: () => Promise<{
@@ -88,6 +89,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeTheme,
   onToggleSimulatedOffline,
   onSyncNow,
+  onCleanDuplicates,
   onSaveSettings,
   onRestoreBackup,
   onDeleteSampleData,
@@ -105,6 +107,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [form, setForm] = useState<StoreSettings>(settings);
   const [statusMsg, setStatusMsg] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
+  const [dedupResultMsg, setDedupResultMsg] = useState<string | null>(null);
   const [syncResultBanner, setSyncResultBanner] = useState<{
     kind: 'ok' | 'err';
     msg: string;
@@ -137,6 +141,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setSyncResultBanner({ kind: 'err', msg: errMsg });
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleCleanDuplicatesClick = async () => {
+    if (cleaningDuplicates) return;
+    setCleaningDuplicates(true);
+    setDedupResultMsg(null);
+    setSyncResultBanner(null);
+    try {
+      const res = await onCleanDuplicates();
+      const summary = `Found ${res.found} duplicates, cleaned ${res.cleaned}`;
+      setDedupResultMsg(summary);
+      setSyncResultBanner({ kind: 'ok', msg: summary });
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : lang === 'mm'
+          ? 'Duplicate ရှင်းရာတွင် အမှားဖြစ်ပွားပါသည်'
+          : 'Failed to clean duplicates';
+      setDedupResultMsg(errMsg);
+      setSyncResultBanner({ kind: 'err', msg: errMsg });
+    } finally {
+      setCleaningDuplicates(false);
     }
   };
 
@@ -590,6 +618,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="font-mono-num text-[11px] text-[var(--text-muted)]">
                   ShopID: {shopId} | Branch: {activeBranch.code} ({activeBranch.id})
                 </p>
+                {dedupResultMsg && (
+                  <p className="font-mono-num text-xs font-medium text-[var(--accent-text)]">
+                    {dedupResultMsg}
+                  </p>
+                )}
               </div>
               {!firebaseConfigured ? (
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -609,6 +642,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={cleaningDuplicates}
+              onClick={handleCleanDuplicatesClick}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <Trash2 className={`w-3.5 h-3.5 ${cleaningDuplicates ? 'animate-pulse' : ''}`} />
+              <span>
+                {cleaningDuplicates
+                  ? lang === 'mm'
+                    ? 'Duplicate ရှင်းနေသည်...'
+                    : 'Cleaning Duplicates...'
+                  : 'Duplicate ရှင်းမယ် / Clean Duplicates'}
+              </span>
+            </button>
+
             <button
               type="button"
               disabled={syncing}

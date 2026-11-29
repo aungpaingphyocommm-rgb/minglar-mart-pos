@@ -37,10 +37,11 @@ import {
   SEED_SALES,
 } from './data/seedData';
 import {
+  commitSaleTransactionToFirestore,
+  dedupFirestoreCollections,
   deleteBranchFromFirestore,
   deleteIdsFromFirestore,
   deleteProductFromFirestore,
-  migrateMissingShopIdInFirestore,
   pushSnapshotToFirestore,
   reconcileAndSyncFirestore,
   resetKnownFirestoreIds,
@@ -414,16 +415,25 @@ export default function App() {
     handleFirestoreSyncError,
   ]);
 
-  // Run one-time migration on app start to backfill shopId = "mingalar-mart-pos-main" on legacy Firestore docs
+  // Run one-time auto-dedup on app start (merges branchStocks, migrates ownerId_* docs to fixed IDs, backfills shopId)
   useEffect(() => {
     if (!authReady || loading || !isCloudSignedIn || isOffline || didMigrateShopIdRef.current) {
       return;
     }
     didMigrateShopIdRef.current = true;
-    void migrateMissingShopIdInFirestore(mainBranch.id).catch((err) => {
-      handleFirestoreSyncError(err instanceof Error ? err : new Error(String(err)));
-    });
-  }, [authReady, loading, isCloudSignedIn, isOffline, mainBranch.id, handleFirestoreSyncError]);
+    void dedupFirestoreCollections(activeShopId, mainBranch.id, handleFirestoreSyncError)
+      .then((res) => {
+        if (res.productsTotal > 0) {
+          setFirestoreMeta((prev) => ({
+            ...prev,
+            productsCount: res.productsTotal,
+          }));
+        }
+      })
+      .catch((err) => {
+        handleFirestoreSyncError(err instanceof Error ? err : new Error(String(err)));
+      });
+  }, [authReady, loading, isCloudSignedIn, isOffline, activeShopId, mainBranch.id, handleFirestoreSyncError]);
 
   // Show product if branchStocks has current branch OR if branchId == current branch (never filter by ownerId)
   const branchProducts = useMemo(
@@ -541,14 +551,27 @@ export default function App() {
     const snap = await reloadSnapshot();
     setReceiptSale(createdSale);
     if (isCloudSignedIn) {
-      syncSaleToFirestore(activeShopId, createdSale, handleFirestoreSyncError);
-      const cartIds = new Set(params.cart.map((c) => c.productId));
-      snap.products
-        .filter((p) => cartIds.has(p.id))
-        .forEach((p) => syncProductToFirestore(activeShopId, p, handleFirestoreSyncError));
-      snap.movements
-        .filter((m) => m.reason === createdSale.invoiceNo)
-        .forEach((m) => syncMovementToFirestore(activeShopId, m, handleFirestoreSyncError));
+      const saleMovements = snap.movements.filter((m) => m.reason === createdSale.invoiceNo);
+      if (!isOffline) {
+        void commitSaleTransactionToFirestore({
+          shopId: activeShopId,
+          branchId: activeBranch.id,
+          sale: createdSale,
+          movements: saleMovements,
+          productsSnapshot: snap.products,
+          onError: handleFirestoreSyncError,
+        }).catch(() => {
+          // Fallback to regular queued sync if transaction fails due to transient connectivity loss
+          syncSaleToFirestore(activeShopId, createdSale, handleFirestoreSyncError);
+          const cartIds = new Set(params.cart.map((c) => c.productId));
+          snap.products
+            .filter((p) => cartIds.has(p.id))
+            .forEach((p) => syncProductToFirestore(activeShopId, p, handleFirestoreSyncError));
+          saleMovements.forEach((m) =>
+            syncMovementToFirestore(activeShopId, m, handleFirestoreSyncError)
+          );
+        });
+      }
     }
   };
 
@@ -795,6 +818,33 @@ export default function App() {
       productsCount: reconciled.productsCount,
       error: null,
     }));
+  };
+
+  const handleCleanDuplicates = async (): Promise<{ found: number; cleaned: number }> => {
+    if (!isFirebaseConfigured || !auth || !db) {
+      throw new Error(firebaseConfigError ?? 'VITE_FIREBASE_CONFIG missing or invalid JSON');
+    }
+    if (isOffline) {
+      throw new Error(
+        lang === 'mm'
+          ? 'Duplicate ရှင်းရန် အင်တာနက် ချိတ်ဆက်ပေးပါ'
+          : 'Connect to the internet to clean duplicates'
+      );
+    }
+    if (!isCloudSignedIn) {
+      await ensureAnonymousAuth();
+    }
+    const res = await dedupFirestoreCollections(
+      activeShopId,
+      mainBranch.id,
+      handleFirestoreSyncError
+    );
+    setFirestoreMeta((prev) => ({
+      ...prev,
+      productsCount: res.productsTotal,
+      error: null,
+    }));
+    return { found: res.found, cleaned: res.cleaned };
   };
 
   const handleRestoreBackup = async (snap: FullStoreSnapshot) => {
@@ -1186,6 +1236,7 @@ export default function App() {
             onChangeTheme={handleChangeTheme}
             onToggleSimulatedOffline={() => setSimulatedOffline((v) => !v)}
             onSyncNow={handleSyncNow}
+            onCleanDuplicates={handleCleanDuplicates}
             onSaveSettings={handleSaveSettings}
             onRestoreBackup={handleRestoreBackup}
             onDeleteSampleData={handleDeleteSampleData}

@@ -260,7 +260,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(branchId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin()) && existing().isMain == false;
+      allow delete: if isValidId(branchId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin()) && (existing().isMain == false || branchId != existing().id);
     }
 
     // Products Collection (Unfiltered collection("products") read; shopId + branchId set on save/migration)

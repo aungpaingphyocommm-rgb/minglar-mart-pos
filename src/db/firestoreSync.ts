@@ -10,6 +10,7 @@ import {
   getDocs,
   getDocsFromServer,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -42,39 +43,24 @@ const knownIds: Record<SyncCollectionName, Set<string>> = {
   settings: new Set<string>(),
 };
 
-const docIdMap: Record<SyncCollectionName, Map<string, string>> = {
-  branches: new Map<string, string>(),
-  products: new Map<string, string>(),
-  sales: new Map<string, string>(),
-  movements: new Map<string, string>(),
-  settings: new Map<string, string>(),
-};
-
 export function resetKnownFirestoreIds() {
   knownIds.branches.clear();
   knownIds.products.clear();
   knownIds.sales.clear();
   knownIds.movements.clear();
   knownIds.settings.clear();
-  docIdMap.branches.clear();
-  docIdMap.products.clear();
-  docIdMap.sales.clear();
-  docIdMap.movements.clear();
-  docIdMap.settings.clear();
 }
 
-export function toFirestoreDocId(shopId: string, entityId: string): string {
-  const cleanShop = (shopId || DEFAULT_SHOP_ID).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
-  const cleanEntity = entityId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 78);
-  return `${cleanShop}_${cleanEntity}`;
+export function toFirestoreDocId(_shopId: string, entityId: string): string {
+  return entityId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
 }
 
 function resolveFirestoreDocId(
-  col: SyncCollectionName,
-  shopId: string,
+  _col: SyncCollectionName,
+  _shopId: string,
   entityId: string
 ): string {
-  return docIdMap[col].get(entityId) ?? toFirestoreDocId(shopId || DEFAULT_SHOP_ID, entityId);
+  return toFirestoreDocId('', entityId);
 }
 
 function clampStr(val: string | undefined, maxLen: number): string {
@@ -317,33 +303,67 @@ function cleanFirestoreDoc<T>(raw: Record<string, unknown>, fallbackDocId?: stri
   return copy as T;
 }
 
-function dedupeAndTrackDocs<T extends { id: string; shopId?: string; updatedAt?: string }>(
+function dedupeAndTrackDocs<
+  T extends { id: string; shopId?: string; updatedAt?: string; createdAt?: string; branchStocks?: Record<string, number>; status?: string; branchId?: string; stock?: number }
+>(
   col: SyncCollectionName,
   rawDocs: Array<{ firestoreId: string; data: T }>
 ): T[] {
-  const bestById = new Map<string, { firestoreId: string; data: T }>();
+  const groups = new Map<string, Array<{ firestoreId: string; data: T }>>();
   for (const entry of rawDocs) {
-    const entityId = entry.data.id || entry.firestoreId;
-    const current = bestById.get(entityId);
-    if (!current) {
-      bestById.set(entityId, entry);
-      continue;
-    }
-    const currTs = current.data.updatedAt ?? '';
-    const nextTs = entry.data.updatedAt ?? '';
-    const currMatchesShop = current.data.shopId === DEFAULT_SHOP_ID;
-    const nextMatchesShop = entry.data.shopId === DEFAULT_SHOP_ID;
-    if (
-      nextTs > currTs ||
-      (nextTs === currTs && nextMatchesShop && !currMatchesShop)
-    ) {
-      bestById.set(entityId, entry);
+    const entityId = toFirestoreDocId('', entry.data.id || entry.firestoreId);
+    const list = groups.get(entityId);
+    if (list) {
+      list.push(entry);
+    } else {
+      groups.set(entityId, [entry]);
     }
   }
+
   const result: T[] = [];
-  for (const [entityId, chosen] of bestById.entries()) {
-    docIdMap[col].set(entityId, chosen.firestoreId);
-    result.push(chosen.data);
+  for (const [entityId, entries] of groups.entries()) {
+    const sorted = [...entries].sort((a, b) => {
+      const aTs = a.data.updatedAt ?? a.data.createdAt ?? '';
+      const bTs = b.data.updatedAt ?? b.data.createdAt ?? '';
+      if (aTs !== bTs) return aTs.localeCompare(bTs);
+      const aCanon = a.firestoreId === entityId ? 1 : 0;
+      const bCanon = b.firestoreId === entityId ? 1 : 0;
+      if (aCanon !== bCanon) return aCanon - bCanon;
+      const aShop = a.data.shopId === DEFAULT_SHOP_ID ? 1 : 0;
+      const bShop = b.data.shopId === DEFAULT_SHOP_ID ? 1 : 0;
+      return aShop - bShop;
+    });
+
+    let winner = sorted[sorted.length - 1].data;
+
+    if (col === 'products' && sorted.length > 1) {
+      const mergedBranchStocks: Record<string, number> = {};
+      for (const item of sorted) {
+        if (item.data.branchStocks && typeof item.data.branchStocks === 'object') {
+          for (const [bId, qty] of Object.entries(item.data.branchStocks)) {
+            const num = Number(qty);
+            if (!Number.isNaN(num) && num >= 0) {
+              mergedBranchStocks[bId] = num;
+            }
+          }
+        }
+      }
+      if (Object.keys(mergedBranchStocks).length > 0) {
+        const bId = winner.branchId || 'branch-1';
+        winner = {
+          ...winner,
+          branchStocks: mergedBranchStocks,
+          stock: mergedBranchStocks[bId] ?? winner.stock ?? 0,
+        };
+      }
+    } else if (col === 'sales' && sorted.length > 1) {
+      const voidedEntry = [...sorted].reverse().find((e) => e.data.status === 'voided');
+      if (voidedEntry) {
+        winner = voidedEntry.data;
+      }
+    }
+
+    result.push({ ...winner, id: entityId });
   }
   return result;
 }
@@ -686,7 +706,6 @@ export async function pushSnapshotToFirestoreAsync(
       if (knownIds.branches.has(docId)) {
         headerBatch.update(ref, buildBranchUpdatePayload(branch, effectiveShopId));
       } else {
-        docIdMap.branches.set(branch.id, docId);
         headerBatch.set(ref, buildBranchCreatePayload(effectiveShopId, branch));
         knownIds.branches.add(docId);
       }
@@ -705,7 +724,6 @@ export async function pushSnapshotToFirestoreAsync(
     if (knownIds.settings.has(settingsDocId)) {
       headerBatch.update(settingsRef, buildSettingsUpdatePayload(syncedSettings, effectiveShopId));
     } else {
-      docIdMap.settings.set(settingsEntityId, settingsDocId);
       headerBatch.set(settingsRef, buildSettingsCreatePayload(effectiveShopId, syncedSettings));
       knownIds.settings.add(settingsDocId);
     }
@@ -739,7 +757,6 @@ export async function pushSnapshotToFirestoreAsync(
           b.update(ref, buildProductUpdatePayload(normalizedProd, effectiveShopId, prodBranchId))
         );
       } else {
-        docIdMap.products.set(normalizedProd.id, docId);
         knownIds.products.add(docId);
         ops.push((b) =>
           b.set(ref, buildProductCreatePayload(effectiveShopId, normalizedProd, prodBranchId))
@@ -759,7 +776,6 @@ export async function pushSnapshotToFirestoreAsync(
       const docId = resolveFirestoreDocId('sales', effectiveShopId, normalizedSale.id);
       const ref = doc(firestore, 'sales', docId);
       if (!knownIds.sales.has(docId)) {
-        docIdMap.sales.set(normalizedSale.id, docId);
         knownIds.sales.add(docId);
         ops.push((b) =>
           b.set(ref, buildSaleCreatePayload(effectiveShopId, normalizedSale, saleBranchId))
@@ -792,7 +808,6 @@ export async function pushSnapshotToFirestoreAsync(
       const movBranchId = mov.branchId || mainBranchId;
       const docId = resolveFirestoreDocId('movements', effectiveShopId, mov.id);
       if (!knownIds.movements.has(docId)) {
-        docIdMap.movements.set(mov.id, docId);
         knownIds.movements.add(docId);
         const ref = doc(firestore, 'movements', docId);
         ops.push((b) =>
@@ -928,63 +943,402 @@ async function fetchCollectionPreferServer<T>(
   };
 }
 
-export async function migrateMissingShopIdInFirestore(
-  mainBranchId = 'branch-1'
-): Promise<number> {
-  if (!db) return 0;
+export interface DedupResult {
+  found: number;
+  cleaned: number;
+  productsTotal: number;
+}
+
+export async function dedupFirestoreCollections(
+  shopId: string = DEFAULT_SHOP_ID,
+  mainBranchId = 'branch-1',
+  onError?: (err: Error) => void
+): Promise<DedupResult> {
+  if (!db) {
+    return { found: 0, cleaned: 0, productsTotal: 0 };
+  }
   const firestore = db;
-  const collectionsToMigrate: SyncCollectionName[] = [
+  const effectiveShopId = shopId || DEFAULT_SHOP_ID;
+  // Branches & settings first so any subsequent writes have canonical parents
+  const collectionsToDedup: SyncCollectionName[] = [
     'branches',
+    'settings',
     'products',
     'sales',
     'movements',
-    'settings',
   ];
-  let migratedCount = 0;
 
-  for (const colName of collectionsToMigrate) {
+  let totalFound = 0;
+  let totalCleaned = 0;
+  let productsTotal = 0;
+
+  for (const colName of collectionsToDedup) {
     try {
       const snap = await getDocsFromServer(collection(firestore, colName)).catch(() =>
         getDocs(collection(firestore, colName))
       );
-      const pendingUpdates: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
 
+      interface DocEntry {
+        firestoreId: string;
+        ref: DocumentReference<DocumentData>;
+        raw: Record<string, unknown>;
+        clean: Record<string, unknown>;
+      }
+
+      const groups = new Map<string, DocEntry[]>();
       for (const d of snap.docs) {
-        const raw = d.data() as Record<string, unknown>;
-        const currentShopId = typeof raw.shopId === 'string' ? raw.shopId.trim() : '';
-        if (!currentShopId) {
-          const patch: Record<string, unknown> = {
-            shopId: DEFAULT_SHOP_ID,
-          };
-          if (
-            (colName === 'products' || colName === 'sales' || colName === 'movements') &&
-            (typeof raw.branchId !== 'string' || !raw.branchId.trim())
-          ) {
-            patch.branchId = mainBranchId;
-          }
-          if (colName !== 'movements') {
-            patch.updatedAt =
-              typeof raw.updatedAt === 'string' && raw.updatedAt
-                ? raw.updatedAt
-                : new Date().toISOString();
-            patch.serverUpdatedAt = serverTimestamp();
-          }
-          pendingUpdates.push((b) => b.update(d.ref, patch));
+        const raw = d.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>;
+        const clean = cleanFirestoreDoc<Record<string, unknown>>(raw, d.id);
+        const rawEntityId =
+          colName === 'settings'
+            ? 'default'
+            : typeof clean.id === 'string' && clean.id.trim()
+            ? clean.id.trim()
+            : d.id;
+        const canonicalId = toFirestoreDocId(effectiveShopId, rawEntityId);
+        const list = groups.get(canonicalId);
+        const entry: DocEntry = { firestoreId: d.id, ref: d.ref, raw, clean };
+        if (list) {
+          list.push(entry);
+        } else {
+          groups.set(canonicalId, [entry]);
         }
       }
 
-      for (let i = 0; i < pendingUpdates.length; i += 400) {
+      const writeOps: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
+      const deleteOps: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
+      let colDeleted = 0;
+
+      for (const [canonicalId, entries] of groups.entries()) {
+        const sorted = [...entries].sort((a, b) => {
+          const aTs = String(a.clean.updatedAt ?? a.clean.createdAt ?? '');
+          const bTs = String(b.clean.updatedAt ?? b.clean.createdAt ?? '');
+          if (aTs !== bTs) return aTs.localeCompare(bTs);
+          const aShop = a.clean.shopId === effectiveShopId ? 1 : 0;
+          const bShop = b.clean.shopId === effectiveShopId ? 1 : 0;
+          if (aShop !== bShop) return aShop - bShop;
+          const aCanon = a.firestoreId === canonicalId ? 1 : 0;
+          const bCanon = b.firestoreId === canonicalId ? 1 : 0;
+          return aCanon - bCanon;
+        });
+
+        let winner = sorted[sorted.length - 1];
+        if (colName === 'sales' && sorted.length > 1) {
+          const voidedEntry = [...sorted].reverse().find((e) => e.clean.status === 'voided');
+          if (voidedEntry) {
+            winner = voidedEntry;
+          }
+        }
+
+        const nonCanonicalDocs = sorted.filter((e) => e.firestoreId !== canonicalId);
+        const canonicalEntry = sorted.find((e) => e.firestoreId === canonicalId);
+        const hasMultiple = sorted.length > 1;
+        const hasDuplicatesOrOldIds = hasMultiple || nonCanonicalDocs.length > 0;
+
+        if (hasDuplicatesOrOldIds) {
+          totalFound += Math.max(nonCanonicalDocs.length, sorted.length - 1);
+        }
+
+        const winnerShopId =
+          typeof winner.raw.shopId === 'string' ? winner.raw.shopId.trim() : '';
+        const winnerBranchId =
+          typeof winner.raw.branchId === 'string' && winner.raw.branchId.trim()
+            ? winner.raw.branchId.trim()
+            : mainBranchId;
+        const needsBackfill =
+          !winnerShopId ||
+          ((colName === 'products' || colName === 'sales' || colName === 'movements') &&
+            (typeof winner.raw.branchId !== 'string' || !winner.raw.branchId.trim()));
+
+        if (hasDuplicatesOrOldIds || needsBackfill || !canonicalEntry) {
+          const canonicalRef = doc(firestore, colName, canonicalId);
+          const nowIso = new Date().toISOString();
+
+          if (colName === 'products') {
+            const mergedBranchStocks: Record<string, number> = {};
+            for (const item of sorted) {
+              const bs = item.clean.branchStocks as Record<string, unknown> | undefined;
+              if (bs && typeof bs === 'object') {
+                for (const [bKey, bVal] of Object.entries(bs)) {
+                  const num = Number(bVal);
+                  if (!Number.isNaN(num) && num >= 0) {
+                    mergedBranchStocks[bKey] = num;
+                  }
+                }
+              }
+            }
+            const baseProd = winner.clean as unknown as Product;
+            const resolvedBranchStocks =
+              Object.keys(mergedBranchStocks).length > 0
+                ? mergedBranchStocks
+                : { [winnerBranchId]: Math.max(0, Number(baseProd.stock) || 0) };
+            const normalizedProd: Product = {
+              ...baseProd,
+              id: canonicalId,
+              shopId: effectiveShopId,
+              branchId: winnerBranchId,
+              branchStocks: resolvedBranchStocks,
+              stock:
+                resolvedBranchStocks[winnerBranchId] ?? Math.max(0, Number(baseProd.stock) || 0),
+              updatedAt: baseProd.updatedAt || nowIso,
+            };
+
+            if (!canonicalEntry) {
+              knownIds.products.add(canonicalId);
+              writeOps.push((b) =>
+                b.set(
+                  canonicalRef,
+                  buildProductCreatePayload(effectiveShopId, normalizedProd, winnerBranchId)
+                )
+              );
+            } else {
+              writeOps.push((b) =>
+                b.update(
+                  canonicalRef,
+                  buildProductUpdatePayload(normalizedProd, effectiveShopId, winnerBranchId)
+                )
+              );
+            }
+          } else if (colName === 'branches') {
+            const baseBranch = winner.clean as unknown as Branch;
+            const normalizedBranch: Branch = {
+              ...baseBranch,
+              id: canonicalId,
+              shopId: effectiveShopId,
+              updatedAt: baseBranch.updatedAt || baseBranch.createdAt || nowIso,
+            };
+            if (!canonicalEntry) {
+              knownIds.branches.add(canonicalId);
+              writeOps.push((b) =>
+                b.set(canonicalRef, buildBranchCreatePayload(effectiveShopId, normalizedBranch))
+              );
+            } else {
+              writeOps.push((b) =>
+                b.update(canonicalRef, buildBranchUpdatePayload(normalizedBranch, effectiveShopId))
+              );
+            }
+          } else if (colName === 'sales') {
+            const baseSale = winner.clean as unknown as Sale;
+            const normalizedSale: Sale = {
+              ...baseSale,
+              id: canonicalId,
+              shopId: effectiveShopId,
+              branchId: winnerBranchId,
+              synced: true,
+              updatedAt: baseSale.updatedAt || baseSale.createdAt || nowIso,
+            };
+            if (!canonicalEntry) {
+              knownIds.sales.add(canonicalId);
+              writeOps.push((b) =>
+                b.set(
+                  canonicalRef,
+                  buildSaleCreatePayload(effectiveShopId, normalizedSale, winnerBranchId)
+                )
+              );
+            } else if (canonicalEntry.raw.status !== 'voided') {
+              writeOps.push((b) =>
+                b.update(canonicalRef, buildSaleUpdatePayload(normalizedSale, effectiveShopId))
+              );
+            }
+          } else if (colName === 'movements') {
+            const baseMov = winner.clean as unknown as StockMovement;
+            const normalizedMov: StockMovement = {
+              ...baseMov,
+              id: canonicalId,
+              shopId: effectiveShopId,
+              branchId: winnerBranchId,
+              synced: true,
+              updatedAt: baseMov.updatedAt || baseMov.createdAt || nowIso,
+            };
+            if (!canonicalEntry) {
+              knownIds.movements.add(canonicalId);
+              writeOps.push((b) =>
+                b.set(
+                  canonicalRef,
+                  buildMovementCreatePayload(effectiveShopId, normalizedMov, winnerBranchId)
+                )
+              );
+            } else if (
+              typeof canonicalEntry.raw.shopId !== 'string' ||
+              !canonicalEntry.raw.shopId.trim()
+            ) {
+              writeOps.push((b) =>
+                b.update(canonicalRef, {
+                  shopId: effectiveShopId,
+                  branchId: winnerBranchId,
+                  updatedAt: normalizedMov.updatedAt || nowIso,
+                })
+              );
+            }
+          } else if (colName === 'settings') {
+            const baseSettings = winner.clean as unknown as StoreSettings;
+            const normalizedSettings: StoreSettings = {
+              ...baseSettings,
+              id: 'default',
+              shopId: effectiveShopId,
+              updatedAt: baseSettings.updatedAt || nowIso,
+            };
+            if (!canonicalEntry) {
+              knownIds.settings.add(canonicalId);
+              writeOps.push((b) =>
+                b.set(canonicalRef, buildSettingsCreatePayload(effectiveShopId, normalizedSettings))
+              );
+            } else {
+              writeOps.push((b) =>
+                b.update(
+                  canonicalRef,
+                  buildSettingsUpdatePayload(normalizedSettings, effectiveShopId)
+                )
+              );
+            }
+          }
+
+          for (const oldDoc of nonCanonicalDocs) {
+            knownIds[colName].delete(oldDoc.firestoreId);
+            deleteOps.push((b) => b.delete(oldDoc.ref));
+            colDeleted++;
+          }
+        }
+      }
+
+      // Commit canonical writes BEFORE deleting old prefixed documents
+      for (let i = 0; i < writeOps.length; i += 400) {
         const batch = writeBatch(firestore);
-        pendingUpdates.slice(i, i + 400).forEach((apply) => apply(batch));
+        writeOps.slice(i, i + 400).forEach((apply) => apply(batch));
         await batch.commit();
-        migratedCount += Math.min(400, pendingUpdates.length - i);
+      }
+
+      for (let i = 0; i < deleteOps.length; i += 400) {
+        const chunk = deleteOps.slice(i, i + 400);
+        const batch = writeBatch(firestore);
+        chunk.forEach((apply) => apply(batch));
+        await batch.commit();
+        totalCleaned += chunk.length;
+      }
+
+      if (colName === 'products') {
+        productsTotal = Math.max(groups.size, snap.docs.length - colDeleted);
       }
     } catch (err) {
-      console.warn(`Startup shopId migration warning on ${colName}:`, err);
+      reportWriteError(err, OperationType.WRITE, colName, onError);
     }
   }
 
-  return migratedCount;
+  return { found: totalFound, cleaned: totalCleaned, productsTotal };
+}
+
+export async function migrateMissingShopIdInFirestore(
+  mainBranchId = 'branch-1'
+): Promise<number> {
+  const res = await dedupFirestoreCollections(DEFAULT_SHOP_ID, mainBranchId);
+  return res.cleaned;
+}
+
+export async function commitSaleTransactionToFirestore(params: {
+  shopId: string;
+  branchId: string;
+  sale: Sale;
+  movements: StockMovement[];
+  productsSnapshot: Product[];
+  onError?: (err: Error) => void;
+}): Promise<void> {
+  if (!db) return;
+  const firestore = db;
+  const { shopId, branchId, sale, movements, productsSnapshot, onError } = params;
+  const effectiveShopId = shopId || DEFAULT_SHOP_ID;
+
+  const qtyByProductId = new Map<string, number>();
+  for (const item of sale.items) {
+    qtyByProductId.set(item.productId, (qtyByProductId.get(item.productId) ?? 0) + item.qty);
+  }
+  const productIds = Array.from(qtyByProductId.keys());
+  const nowIso = sale.updatedAt || sale.createdAt || new Date().toISOString();
+
+  try {
+    await runTransaction(firestore, async (transaction) => {
+      // All reads must happen before any writes inside a Firestore transaction
+      const prodRefs = productIds.map((pid) =>
+        doc(firestore, 'products', toFirestoreDocId(effectiveShopId, pid))
+      );
+      const prodSnaps = await Promise.all(prodRefs.map((ref) => transaction.get(ref)));
+
+      for (let i = 0; i < productIds.length; i++) {
+        const pid = productIds[i];
+        const prodRef = prodRefs[i];
+        const prodSnap = prodSnaps[i];
+        const soldQty = qtyByProductId.get(pid) ?? 0;
+        const cleanProdDocId = toFirestoreDocId(effectiveShopId, pid);
+
+        if (prodSnap.exists()) {
+          const raw = prodSnap.data() as Record<string, unknown>;
+          const rawMap =
+            (raw.branchStocks as Record<string, number> | undefined) ?? {
+              [branchId]: Number(raw.stock) || 0,
+            };
+          const prevStock = Math.max(0, Number(rawMap[branchId] ?? raw.stock ?? 0));
+          const nextStock = Math.max(0, prevStock - soldQty);
+          const nextBranchStocks = { ...rawMap, [branchId]: nextStock };
+
+          const updateData: Record<string, unknown> = {
+            stock: nextStock,
+            branchStocks: nextBranchStocks,
+            updatedAt: nowIso,
+            serverUpdatedAt: serverTimestamp(),
+          };
+          if (raw.shopId !== effectiveShopId) {
+            updateData.shopId = effectiveShopId;
+          }
+          if (typeof raw.branchId !== 'string' || !raw.branchId.trim()) {
+            updateData.branchId = branchId;
+          }
+          transaction.update(prodRef, updateData);
+          knownIds.products.add(cleanProdDocId);
+        } else {
+          const localProd = productsSnapshot.find((p) => p.id === pid);
+          if (localProd) {
+            transaction.set(
+              prodRef,
+              buildProductCreatePayload(
+                effectiveShopId,
+                { ...localProd, shopId: effectiveShopId, branchId: localProd.branchId || branchId },
+                branchId
+              )
+            );
+            knownIds.products.add(cleanProdDocId);
+          }
+        }
+      }
+
+      const saleDocId = toFirestoreDocId(effectiveShopId, sale.id);
+      const saleRef = doc(firestore, 'sales', saleDocId);
+      const normalizedSale: Sale = {
+        ...sale,
+        shopId: effectiveShopId,
+        branchId: sale.branchId || branchId,
+        synced: true,
+        updatedAt: nowIso,
+      };
+      transaction.set(saleRef, buildSaleCreatePayload(effectiveShopId, normalizedSale, branchId));
+      knownIds.sales.add(saleDocId);
+
+      for (const mov of movements) {
+        const movDocId = toFirestoreDocId(effectiveShopId, mov.id);
+        const movRef = doc(firestore, 'movements', movDocId);
+        transaction.set(
+          movRef,
+          buildMovementCreatePayload(
+            effectiveShopId,
+            { ...mov, shopId: effectiveShopId, branchId: mov.branchId || branchId, synced: true },
+            branchId
+          )
+        );
+        knownIds.movements.add(movDocId);
+      }
+    });
+  } catch (err) {
+    reportWriteError(err, OperationType.WRITE, `sales/${sale.id}`, onError);
+    throw err;
+  }
 }
 
 export interface ReconciledFirestoreResult {
@@ -1073,7 +1427,6 @@ export async function reconcileAndSyncFirestore(params: {
 
       if (!remote) {
         if (bRes.docs.length === 0 || !normalizedBranch.isMain) {
-          docIdMap.branches.set(normalizedBranch.id, docId);
           headerBatch.set(ref, buildBranchCreatePayload(effectiveShopId, normalizedBranch));
           knownIds.branches.add(docId);
           mergedBranches.set(normalizedBranch.id, normalizedBranch);
@@ -1099,7 +1452,6 @@ export async function reconcileAndSyncFirestore(params: {
     };
 
     if (!remoteSettings) {
-      docIdMap.settings.set(settingsEntityId, settingsDocId);
       headerBatch.set(settingsRef, buildSettingsCreatePayload(effectiveShopId, baseSettings));
       knownIds.settings.add(settingsDocId);
       headerOps++;
@@ -1132,7 +1484,6 @@ export async function reconcileAndSyncFirestore(params: {
         // Avoid resurrecting default sample rows if another device already cleared/customized this shop in Firestore
         const isUneditedSeed = SEED_PRODUCT_ID_SET.has(normalizedProd.id);
         if (!cloudHasProducts || !isUneditedSeed) {
-          docIdMap.products.set(normalizedProd.id, docId);
           knownIds.products.add(docId);
           ops.push((b) =>
             b.set(ref, buildProductCreatePayload(effectiveShopId, normalizedProd, prodBranchId))
@@ -1164,7 +1515,6 @@ export async function reconcileAndSyncFirestore(params: {
 
       if (!remote) {
         if (!cloudHasSales || !SEED_SALE_ID_SET.has(normalizedSale.id) || !sale.synced) {
-          docIdMap.sales.set(normalizedSale.id, docId);
           knownIds.sales.add(docId);
           ops.push((b) =>
             b.set(ref, buildSaleCreatePayload(effectiveShopId, normalizedSale, saleBranchId))
@@ -1194,7 +1544,6 @@ export async function reconcileAndSyncFirestore(params: {
       };
       if (!remoteMovMap.has(mov.id)) {
         if (!cloudHasMovements || !SEED_MOVEMENT_ID_SET.has(mov.id) || !mov.synced) {
-          docIdMap.movements.set(mov.id, docId);
           knownIds.movements.add(docId);
           const ref = doc(firestore, 'movements', docId);
           ops.push((b) =>
@@ -1257,7 +1606,6 @@ export function syncBranchToFirestore(
   if (!db) return;
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const docId = resolveFirestoreDocId('branches', effectiveShopId, branch.id);
-  docIdMap.branches.set(branch.id, docId);
   const ref = doc(db, 'branches', docId);
   void upsertDocResilient({
     ref,
@@ -1279,7 +1627,6 @@ export function deleteBranchFromFirestore(
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const docId = resolveFirestoreDocId('branches', effectiveShopId, branchId);
   knownIds.branches.delete(docId);
-  docIdMap.branches.delete(branchId);
   void deleteDoc(doc(db, 'branches', docId)).catch((err) =>
     reportWriteError(err, OperationType.DELETE, `branches/${docId}`, onError)
   );
@@ -1293,7 +1640,6 @@ export function syncProductToFirestore(
   if (!db) return;
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const docId = resolveFirestoreDocId('products', effectiveShopId, product.id);
-  docIdMap.products.set(product.id, docId);
   const ref = doc(db, 'products', docId);
   const fallbackBranchId = product.branchId || 'branch-1';
   void upsertDocResilient({
@@ -1316,7 +1662,6 @@ export function deleteProductFromFirestore(
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const docId = resolveFirestoreDocId('products', effectiveShopId, productId);
   knownIds.products.delete(docId);
-  docIdMap.products.delete(productId);
   void deleteDoc(doc(db, 'products', docId)).catch((err) =>
     reportWriteError(err, OperationType.DELETE, `products/${docId}`, onError)
   );
@@ -1330,7 +1675,6 @@ export function syncSaleToFirestore(
   if (!db) return;
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const docId = resolveFirestoreDocId('sales', effectiveShopId, sale.id);
-  docIdMap.sales.set(sale.id, docId);
   const ref = doc(db, 'sales', docId);
   const normalizedSale: Sale = {
     ...sale,
@@ -1363,7 +1707,6 @@ export function syncMovementToFirestore(
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const docId = resolveFirestoreDocId('movements', effectiveShopId, movement.id);
   if (knownIds.movements.has(docId)) return;
-  docIdMap.movements.set(movement.id, docId);
   knownIds.movements.add(docId);
   const ref = doc(db, 'movements', docId);
   void setDoc(
@@ -1385,7 +1728,6 @@ export function syncSettingsToFirestore(
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
   const settingsEntityId = settings.id || 'default';
   const docId = resolveFirestoreDocId('settings', effectiveShopId, settingsEntityId);
-  docIdMap.settings.set(settingsEntityId, docId);
   const ref = doc(db, 'settings', docId);
   void upsertDocResilient({
     ref,
@@ -1415,19 +1757,16 @@ export function deleteIdsFromFirestore(
     for (const id of targets.productIds ?? []) {
       const docId = resolveFirestoreDocId('products', effectiveShopId, id);
       knownIds.products.delete(docId);
-      docIdMap.products.delete(id);
       deleteRefs.push(doc(firestore, 'products', docId));
     }
     for (const id of targets.saleIds ?? []) {
       const docId = resolveFirestoreDocId('sales', effectiveShopId, id);
       knownIds.sales.delete(docId);
-      docIdMap.sales.delete(id);
       deleteRefs.push(doc(firestore, 'sales', docId));
     }
     for (const id of targets.movementIds ?? []) {
       const docId = resolveFirestoreDocId('movements', effectiveShopId, id);
       knownIds.movements.delete(docId);
-      docIdMap.movements.delete(id);
       deleteRefs.push(doc(firestore, 'movements', docId));
     }
     for (let i = 0; i < deleteRefs.length; i += 400) {

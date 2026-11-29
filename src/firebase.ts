@@ -288,6 +288,7 @@ function initFirebaseServices(): {
     const firestoreDb = initializeFirestore(
       firebaseApp,
       {
+        experimentalAutoDetectLongPolling: true,
         localCache: useMemoryCache
           ? memoryLocalCache()
           : persistentLocalCache({
@@ -518,12 +519,28 @@ export const recoverFromTargetIdConflict = recoverFromFirestoreCacheError;
 // Startup connection validation
 async function testConnection() {
   if (!db) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const firestoreDb = db;
   try {
     await persistencePromise;
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      // Retry once after long-polling auto-detection settles
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline')
+        ) {
+          console.error(
+            `Please check your Firebase configuration. Unable to reach Firestore for project "${firebaseProjectId ?? 'unknown'}" (database: "${envConfig.databaseId ?? '(default)'}").`
+          );
+        }
+      }
     }
   }
 }

@@ -5,20 +5,26 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  ShoppingCart,
+  Store,
   Trash2,
   CreditCard,
   Banknote,
   ScanBarcode,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import { SaleStockChange } from '../db/firestoreSync';
 import { CATEGORY_LABELS, PAYMENT_LABELS, UI_TEXT, t } from '../i18n/translations';
-import { CartItem, Language, PaymentMethod, Product, ProductCategory } from '../types/pos';
+import { Branch, CartItem, Language, PaymentMethod, Product, ProductCategory } from '../types/pos';
 import { formatMMK, playSelectFeedback } from '../utils/formatters';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface PosViewProps {
   products: Product[];
+  storeName?: string;
+  activeBranch?: Branch;
+  multiBranchEnabled?: boolean;
   lang: Language;
   onCompleteSale: (params: {
     cart: CartItem[];
@@ -43,6 +49,9 @@ const KYAT_BILLS = [1000, 5000, 10000, 20000];
 
 export const PosView: React.FC<PosViewProps> = ({
   products,
+  storeName,
+  activeBranch,
+  multiBranchEnabled = true,
   lang,
   onCompleteSale,
   onOpenReversal,
@@ -55,6 +64,7 @@ export const PosView: React.FC<PosViewProps> = ({
   const [cashReceivedInput, setCashReceivedInput] = useState('');
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [pulsingProductId, setPulsingProductId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -197,6 +207,10 @@ export const PosView: React.FC<PosViewProps> = ({
     });
   }, [products, selectedCategory, search]);
 
+  const totalCartQty = useMemo(
+    () => cart.reduce((sum, item) => sum + item.qty, 0),
+    [cart]
+  );
   const subtotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0),
     [cart]
@@ -279,6 +293,7 @@ export const PosView: React.FC<PosViewProps> = ({
       setCart([]);
       setDiscountInput('');
       setCashReceivedInput('');
+      setCheckoutModalOpen(false);
       searchInputRef.current?.focus();
     } finally {
       setSubmitting(false);
@@ -286,9 +301,79 @@ export const PosView: React.FC<PosViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col lg:flex-row gap-5 h-full min-h-[calc(100vh-8.5rem)]">
-      {/* Left: Catalog & Barcode Search */}
-      <div className="flex-1 flex flex-col min-w-0">
+    <div className="flex flex-col min-h-[calc(100vh-8.5rem)] pb-24 lg:pb-0">
+      {/* Sticky Top Menu Bar: always visible when scrolling on phone & laptop */}
+      <div className="sticky top-0 z-30 -mx-4 sm:-mx-6 -mt-5 px-4 sm:px-6 py-2.5 mb-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 max-w-[1440px] mx-auto">
+          {/* Left: Shop Name + Branch */}
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-soft-border)] flex items-center justify-center shrink-0">
+              <Store className="w-4 h-4 text-[var(--accent-text)]" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                {storeName || (lang === 'mm' ? 'မင်္ဂလာမတ် POS' : 'Mingalar Mart POS')}
+              </div>
+              {activeBranch && (
+                <div className="text-[11px] font-medium text-[var(--text-muted)] truncate">
+                  <span className="font-mono-num font-semibold text-[var(--accent-text)]">
+                    {activeBranch.code}
+                  </span>
+                  {multiBranchEnabled && (
+                    <span className="hidden sm:inline">
+                      {' · '}
+                      {lang === 'mm' ? activeBranch.nameMm : activeBranch.nameEn}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Cart count + Total + Big Checkout Button */}
+          <div className="flex items-center gap-2 sm:gap-3 ml-auto flex-wrap justify-end">
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-2.5 py-1.5 text-xs">
+              <div className="relative shrink-0">
+                <ShoppingCart className="w-4 h-4 text-[var(--accent-text)]" />
+                {totalCartQty > 0 && (
+                  <span className="absolute -top-2 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold font-mono-num flex items-center justify-center leading-none">
+                    {totalCartQty}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2.5">
+                <span className="font-medium text-[var(--text-secondary)] whitespace-nowrap">
+                  {lang === 'mm' ? `အရောင်းစာရင်း: ${totalCartQty}` : `Cart: ${totalCartQty}`}
+                </span>
+                <span aria-hidden="true" className="text-[var(--border-strong)]">|</span>
+                <span className="font-mono-num font-bold text-[var(--text-primary)] whitespace-nowrap">
+                  {lang === 'mm'
+                    ? `စုစုပေါင်း: ${formatMMK(total, lang)}`
+                    : `Total: ${formatMMK(total, lang)}`}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={totalCartQty === 0}
+              onClick={() => setCheckoutModalOpen(true)}
+              className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 sm:px-5 py-2.5 text-sm font-bold transition-all whitespace-nowrap shrink-0 ${
+                totalCartQty > 0
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/25 cursor-pointer animate-bounce hover:animate-none'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>{lang === 'mm' ? 'ငွေရှင်းမည်' : 'Checkout'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col lg:flex-row gap-5 flex-1 pt-1">
+        {/* Left: Catalog & Barcode Search */}
+        <div className="flex-1 flex flex-col min-w-0">
         <div className="flex flex-col sm:flex-row gap-2.5 mb-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -655,6 +740,265 @@ export const PosView: React.FC<PosViewProps> = ({
           </button>
         </div>
       </div>
+      </div>
+
+      {/* Mobile Floating Bottom-Right Checkout Circle */}
+      <button
+        type="button"
+        disabled={totalCartQty === 0}
+        onClick={() => setCheckoutModalOpen(true)}
+        aria-label={lang === 'mm' ? 'ငွေရှင်းမည်' : 'Open checkout'}
+        className={`fixed bottom-5 right-4 z-40 lg:hidden w-[76px] h-[76px] rounded-full flex flex-col items-center justify-center p-1.5 shadow-xl transition-all ${
+          totalCartQty > 0
+            ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/35 cursor-pointer active:scale-95'
+            : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-[var(--border-subtle)] cursor-not-allowed'
+        }`}
+      >
+        <span
+          className={`absolute -top-1 -right-1 min-w-[24px] h-6 px-1.5 rounded-full text-xs font-bold font-mono-num flex items-center justify-center shadow ${
+            totalCartQty > 0
+              ? 'bg-amber-400 text-slate-950'
+              : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          {totalCartQty}
+        </span>
+        <ShoppingCart className="w-5 h-5 mb-0.5 shrink-0" />
+        <span className="font-mono-num text-[10px] font-bold leading-tight max-w-full truncate px-1">
+          {total > 0 ? total.toLocaleString('en-US') : '0'} {lang === 'mm' ? 'ကျပ်' : 'Ks'}
+        </span>
+      </button>
+
+      {/* Checkout Modal Popup (Synced 1:1 with bottom checkout section) */}
+      {checkoutModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5 bg-[var(--bg-surface-subtle)] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ShoppingBag className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
+                    {lang === 'mm' ? 'ငွေရှင်းရန်' : 'Checkout'}
+                  </h2>
+                  {activeBranch && (
+                    <p className="text-[11px] text-[var(--text-muted)] font-mono-num">
+                      {activeBranch.code} · {totalCartQty} {lang === 'mm' ? 'ခု' : 'items'}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCheckoutModalOpen(false)}
+                aria-label={t(UI_TEXT.modals.close, lang)}
+                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              {/* Selected Items List */}
+              {cart.length === 0 ? (
+                <div className="py-8 text-center text-sm text-[var(--text-muted)]">
+                  {t(UI_TEXT.pos.emptyCartTitle, lang)}
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-3.5">
+                  {cart.map((item) => (
+                    <div key={item.productId} className="py-2.5 flex items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium text-[var(--text-primary)] leading-snug truncate">
+                          {lang === 'mm' ? item.nameMm : item.nameEn}
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)] font-mono-num">
+                          {formatMMK(item.unitPrice, lang)} / {lang === 'mm' ? item.unitMm : item.unitEn}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(item.productId, item.qty - 1)}
+                          aria-label="Decrease quantity"
+                          className="w-7 h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="w-7 text-center font-mono-num text-sm font-semibold text-[var(--text-primary)]">
+                          {item.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(item.productId, item.qty + 1)}
+                          aria-label="Increase quantity"
+                          className="w-7 h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="text-right shrink-0 w-20">
+                        <div className="font-mono-num text-sm font-semibold text-[var(--text-primary)]">
+                          {(item.unitPrice * item.qty).toLocaleString('en-US')}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(item.productId, 0)}
+                          aria-label="Remove item"
+                          className="inline-flex items-center text-[11px] text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Totals: Subtotal, Discount (Ks), Net Total */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3.5 space-y-2 text-sm">
+                <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                  <span>{t(UI_TEXT.pos.subtotal, lang)}</span>
+                  <span className="font-mono-num font-medium">{formatMMK(subtotal, lang)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <label htmlFor="modal-discount-input" className="text-[var(--text-secondary)]">
+                    {t(UI_TEXT.pos.discount, lang)} (Ks)
+                  </label>
+                  <input
+                    id="modal-discount-input"
+                    type="number"
+                    min="0"
+                    value={discountInput}
+                    onChange={(e) => setDiscountInput(e.target.value)}
+                    placeholder="0"
+                    className="w-32 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2.5 py-1.5 text-right text-sm font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-base font-bold text-[var(--text-primary)]">
+                  <span>{t(UI_TEXT.pos.total, lang)}</span>
+                  <span className="font-mono-num text-lg text-emerald-600 dark:text-emerald-400">
+                    {formatMMK(total, lang)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Payment Method */}
+              <div>
+                <div className="text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  {t(UI_TEXT.pos.paymentMethod, lang)}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['cash', 'kbzpay', 'wavepay', 'aya_pay'] as PaymentMethod[]).map((method) => {
+                    const active = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
+                        }`}
+                      >
+                        {method === 'cash' ? (
+                          <Banknote className="w-3.5 h-3.5" />
+                        ) : (
+                          <CreditCard className="w-3.5 h-3.5" />
+                        )}
+                        <span className="truncate">{PAYMENT_LABELS[method][lang]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Cash Received & Change Due */}
+              {paymentMethod === 'cash' && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="modal-cash-received"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      {t(UI_TEXT.pos.amountReceived, lang)}
+                    </label>
+                    <input
+                      id="modal-cash-received"
+                      type="number"
+                      min="0"
+                      value={cashReceivedInput}
+                      onChange={(e) => setCashReceivedInput(e.target.value)}
+                      placeholder={String(total)}
+                      className="w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-1.5 text-right text-sm font-mono-num font-semibold focus:border-[var(--accent-primary)] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCashReceivedInput(String(total))}
+                      className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                    >
+                      {t(UI_TEXT.pos.exactAmount, lang)}
+                    </button>
+                    {KYAT_BILLS.map((bill) => (
+                      <button
+                        key={bill}
+                        type="button"
+                        onClick={() => setCashReceivedInput(String(bill))}
+                        className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-mono-num text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                      >
+                        {bill.toLocaleString('en-US')}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between text-sm pt-1 border-t border-[var(--border-subtle)]">
+                    <span className="text-[var(--text-secondary)]">{t(UI_TEXT.pos.changeDue, lang)}</span>
+                    <span
+                      className={`font-mono-num font-bold ${
+                        isCashShort && cashReceivedInput !== ''
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {formatMMK(changeDue, lang)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer: Cancel + Big Checkout Button */}
+            <div className="flex items-center gap-2.5 border-t border-[var(--border-subtle)] px-5 py-3.5 bg-[var(--bg-surface-subtle)] shrink-0">
+              <button
+                type="button"
+                onClick={() => setCheckoutModalOpen(false)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {t(UI_TEXT.modals.cancel, lang)}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  cart.length === 0 || submitting || (paymentMethod === 'cash' && cashReceived < total)
+                }
+                onClick={handleCheckout}
+                className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:bg-[var(--bg-surface-muted)] disabled:text-[var(--text-muted)] disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                {submitting
+                  ? lang === 'mm'
+                    ? 'လုပ်ဆောင်နေပါသည်...'
+                    : 'Processing...'
+                  : t(UI_TEXT.pos.checkoutBtn, lang)}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <BarcodeScannerModal
         isOpen={scannerOpen}

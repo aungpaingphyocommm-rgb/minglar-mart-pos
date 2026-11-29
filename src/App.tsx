@@ -1250,6 +1250,9 @@ export default function App() {
           <PosView
             key={activeBranch.id}
             products={branchProducts}
+            storeName={lang === 'mm' ? settings.storeNameMm : settings.storeNameEn}
+            activeBranch={activeBranch}
+            multiBranchEnabled={multiBranchEnabled}
             lang={lang}
             onCompleteSale={handleCompleteSale}
             onOpenReversal={() => setReversalModalState({ isOpen: true, initialSale: null })}

@@ -122,7 +122,6 @@ const LOW_STOCK_BLINK_KEY = 'mingalar_pos_low_stock_blink';
 const LOW_STOCK_SNOOZE_KEY = 'mingalar_pos_low_stock_snooze_until';
 const LOW_STOCK_SNOOZE_MS = 10 * 60 * 1000;
 
-// Admin & Staff PIN access control enabled (v2026.11.29)
 export default function App() {
   const isBrowserOnline = useOnlineStatus();
   const [simulatedOffline, setSimulatedOffline] = useState(false);

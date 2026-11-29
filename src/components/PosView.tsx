@@ -14,7 +14,7 @@ import {
 import { SaleStockChange } from '../db/firestoreSync';
 import { CATEGORY_LABELS, PAYMENT_LABELS, UI_TEXT, t } from '../i18n/translations';
 import { CartItem, Language, PaymentMethod, Product, ProductCategory } from '../types/pos';
-import { formatMMK, playBeep } from '../utils/formatters';
+import { formatMMK, playSelectFeedback } from '../utils/formatters';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface PosViewProps {
@@ -56,8 +56,21 @@ export const PosView: React.FC<PosViewProps> = ({
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [pulsingProductId, setPulsingProductId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
+
+  const triggerCardPulse = (productId: string) => {
+    setPulsingProductId(productId);
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    pulseTimerRef.current = window.setTimeout(() => {
+      setPulsingProductId((prev) => (prev === productId ? null : prev));
+      pulseTimerRef.current = null;
+    }, 160);
+  };
 
   const showToast = (msg: string, kind: 'ok' | 'err' = 'ok', durationMs = 2200) => {
     setToast({ msg, kind });
@@ -72,7 +85,7 @@ export const PosView: React.FC<PosViewProps> = ({
 
   const addProductToCart = (product: Product): boolean => {
     if (product.stock <= 0) {
-      playBeep('error');
+      playSelectFeedback('error');
       showToast(
         `${lang === 'mm' ? product.nameMm : product.nameEn} — ${t(UI_TEXT.pos.outOfStock, lang)}`,
         'err'
@@ -80,21 +93,26 @@ export const PosView: React.FC<PosViewProps> = ({
       return false;
     }
 
-    let added = false;
+    const existing = cart.find((c) => c.productId === product.id);
+    if (existing && existing.qty >= product.stock) {
+      playSelectFeedback('error');
+      showToast(t(UI_TEXT.pos.stockLimitReached, lang), 'err');
+      return false;
+    }
+
+    playSelectFeedback('scan');
+    triggerCardPulse(product.id);
+
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.productId === product.id);
       if (idx >= 0) {
         if (prev[idx].qty >= product.stock) {
-          playBeep('error');
-          showToast(t(UI_TEXT.pos.stockLimitReached, lang), 'err');
           return prev;
         }
-        added = true;
         const copy = [...prev];
         copy[idx] = { ...copy[idx], qty: copy[idx].qty + 1, maxStock: product.stock };
         return copy;
       }
-      added = true;
       return [
         ...prev,
         {
@@ -112,10 +130,7 @@ export const PosView: React.FC<PosViewProps> = ({
       ];
     });
 
-    if (added) {
-      playBeep('scan');
-    }
-    return added;
+    return true;
   };
 
   const handleBarcodeLookup = (rawCode: string): boolean => {
@@ -123,7 +138,7 @@ export const PosView: React.FC<PosViewProps> = ({
     if (!code) return false;
     const match = products.find((p) => p.sku.toLowerCase() === code);
     if (!match) {
-      playBeep('error');
+      playSelectFeedback('error');
       showToast(`${t(UI_TEXT.pos.barcodeNotFound, lang)}: ${rawCode}`, 'err');
       return false;
     }
@@ -193,15 +208,20 @@ export const PosView: React.FC<PosViewProps> = ({
   const isCashShort = paymentMethod === 'cash' && cashReceived < total;
 
   const updateCartQty = (productId: string, nextQty: number) => {
+    const targetItem = cart.find((item) => item.productId === productId);
+    if (!targetItem) return;
+    if (nextQty > targetItem.maxStock) {
+      playSelectFeedback('error');
+      showToast(t(UI_TEXT.pos.stockLimitReached, lang), 'err');
+      return;
+    }
+    playSelectFeedback('scan');
     setCart((prev) =>
       prev
         .map((item) => {
           if (item.productId !== productId) return item;
           if (nextQty <= 0) return null;
-          if (nextQty > item.maxStock) {
-            showToast(t(UI_TEXT.pos.stockLimitReached, lang), 'err');
-            return item;
-          }
+          if (nextQty > item.maxStock) return item;
           return { ...item, qty: nextQty };
         })
         .filter((x): x is CartItem => x !== null)
@@ -219,6 +239,7 @@ export const PosView: React.FC<PosViewProps> = ({
         addProductToCart(filteredProducts[0]);
         setSearch('');
       } else {
+        playSelectFeedback('error');
         showToast(t(UI_TEXT.pos.barcodeNotFound, lang), 'err');
       }
     }
@@ -227,7 +248,7 @@ export const PosView: React.FC<PosViewProps> = ({
   const handleCheckout = async () => {
     if (cart.length === 0 || submitting) return;
     if (paymentMethod === 'cash' && cashReceived < total) {
-      playBeep('error');
+      playSelectFeedback('error');
       showToast(t(UI_TEXT.pos.insufficientCash, lang), 'err');
       return;
     }
@@ -240,7 +261,7 @@ export const PosView: React.FC<PosViewProps> = ({
         paymentMethod,
         amountPaid: paymentMethod === 'cash' ? cashReceived : total,
       });
-      playBeep('success');
+      playSelectFeedback('success');
       if (Array.isArray(changes) && changes.length > 0) {
         const msg =
           changes.length === 1
@@ -359,6 +380,7 @@ export const PosView: React.FC<PosViewProps> = ({
               const outOfStock = product.stock <= 0;
               const lowStock = !outOfStock && product.stock <= product.minStock;
               const inCartQty = cart.find((c) => c.productId === product.id)?.qty ?? 0;
+              const isPulsing = pulsingProductId === product.id;
 
               return (
                 <button
@@ -366,7 +388,9 @@ export const PosView: React.FC<PosViewProps> = ({
                   type="button"
                   disabled={outOfStock}
                   onClick={() => addProductToCart(product)}
-                  className={`text-left rounded-xl border p-3.5 transition-colors flex flex-col justify-between min-h-[124px] cursor-pointer ${
+                  className={`text-left rounded-xl border p-3.5 transition-all duration-100 flex flex-col justify-between min-h-[124px] cursor-pointer active:scale-[0.96] ${
+                    isPulsing ? 'scale-[0.97] ring-2 ring-[var(--accent-primary)]/40' : ''
+                  } ${
                     outOfStock
                       ? 'border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] opacity-60 cursor-not-allowed'
                       : inCartQty > 0

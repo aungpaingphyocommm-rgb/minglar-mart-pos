@@ -26,36 +26,79 @@ export function generateBarcode(): string {
   return `${prefix}${body}${checkDigit}`;
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
 export function playBeep(type: 'scan' | 'success' | 'error' = 'scan'): void {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
 
     if (type === 'scan') {
-      osc.frequency.value = 1150;
-      gain.gain.value = 0.05;
-      osc.start();
-      osc.stop(ctx.currentTime + 0.07);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1250, now);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.start(now);
+      osc.stop(now + 0.085);
     } else if (type === 'success') {
-      osc.frequency.value = 880;
-      gain.gain.value = 0.06;
-      osc.start();
-      osc.frequency.setValueAtTime(1320, ctx.currentTime + 0.08);
-      osc.stop(ctx.currentTime + 0.18);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(1320, now + 0.08);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      osc.start(now);
+      osc.stop(now + 0.2);
     } else {
-      osc.frequency.value = 320;
-      gain.gain.value = 0.06;
-      osc.start();
-      osc.stop(ctx.currentTime + 0.14);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(300, now);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.start(now);
+      osc.stop(now + 0.16);
     }
   } catch {
     // Audio playback optional when browser blocks autoplay
   }
+}
+
+export function triggerVibration(type: 'scan' | 'success' | 'error' = 'scan'): void {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if (type === 'scan') {
+      navigator.vibrate(40);
+    } else if (type === 'success') {
+      navigator.vibrate([40, 40, 80]);
+    } else {
+      navigator.vibrate([60, 40, 60]);
+    }
+  } catch {
+    // Vibration optional on unsupported devices
+  }
+}
+
+export function playSelectFeedback(type: 'scan' | 'success' | 'error' = 'scan'): void {
+  playBeep(type);
+  triggerVibration(type);
 }
 
 export function downloadCSV(filename: string, headers: string[], rows: Array<Array<string | number>>): void {

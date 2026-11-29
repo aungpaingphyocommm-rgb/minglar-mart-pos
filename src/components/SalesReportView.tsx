@@ -15,6 +15,7 @@ interface SalesReportViewProps {
   onOpenLowStockModal?: () => void;
   lang: Language;
   isOffline: boolean;
+  canReverseSale?: boolean;
   onViewReceipt: (sale: Sale) => void;
   onReverseSale: (sale: Sale) => void;
 }
@@ -31,6 +32,7 @@ export const SalesReportView: React.FC<SalesReportViewProps> = ({
   onOpenLowStockModal,
   lang,
   isOffline,
+  canReverseSale = true,
   onViewReceipt,
   onReverseSale,
 }) => {
@@ -655,7 +657,7 @@ export const SalesReportView: React.FC<SalesReportViewProps> = ({
                             <FileText className="w-3.5 h-3.5" />
                             <span>{t(UI_TEXT.sales.viewReceipt, lang)}</span>
                           </button>
-                          {canReverse && (
+                          {canReverseSale && canReverse && (
                             <button
                               type="button"
                               onClick={() => onReverseSale(sale)}

@@ -1,5 +1,12 @@
 import { DEFAULT_SHOP_ID } from '../firebase';
-import { Branch, Product, Sale, StockMovement, StoreSettings } from '../types/pos';
+import {
+  Branch,
+  Product,
+  Sale,
+  StockMovement,
+  StoreSettings,
+  UserFunctionLimits,
+} from '../types/pos';
 
 const now = Date.now();
 
@@ -30,6 +37,17 @@ export const SEED_BRANCHES: Branch[] = [
   },
 ];
 
+export const DEFAULT_USER_LIMITS: UserFunctionLimits = {
+  allowBranchChange: false,
+  allowSalesReport: false,
+  allowSaleReversal: false,
+  allowDiscount: false,
+  allowInventoryEdit: false,
+  allowRestock: false,
+  allowStockLedger: false,
+  allowSettings: false,
+};
+
 export const DEFAULT_SETTINGS: StoreSettings = {
   id: 'default',
   shopId: DEFAULT_SHOP_ID,
@@ -45,6 +63,8 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   activeBranchId: 'branch-1',
   multiBranchEnabled: true,
   lastSyncedAt: new Date(now - 1000 * 60 * 35).toISOString(),
+  pinEnabled: true,
+  userLimits: DEFAULT_USER_LIMITS,
 };
 
 const RAW_SEED_PRODUCTS: Product[] = [

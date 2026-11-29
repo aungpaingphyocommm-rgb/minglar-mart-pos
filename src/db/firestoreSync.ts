@@ -17,7 +17,14 @@ import {
 } from 'firebase/firestore';
 import { SEED_MOVEMENTS, SEED_PRODUCTS, SEED_SALES } from '../data/seedData';
 import { DEFAULT_SHOP_ID, OperationType, auth, db, handleFirestoreError } from '../firebase';
-import { Branch, Product, Sale, StockMovement, StoreSettings } from '../types/pos';
+import {
+  Branch,
+  Product,
+  Sale,
+  StockMovement,
+  StoreSettings,
+  UserFunctionLimits,
+} from '../types/pos';
 import { FullStoreSnapshot } from './offlineDb';
 
 export interface FirestoreSyncMetadata {
@@ -238,6 +245,22 @@ function buildMovementCreatePayload(
   });
 }
 
+function sanitizeUserLimits(
+  limits?: Partial<UserFunctionLimits> | null
+): UserFunctionLimits | undefined {
+  if (!limits || typeof limits !== 'object') return undefined;
+  return {
+    allowBranchChange: Boolean(limits.allowBranchChange),
+    allowSalesReport: Boolean(limits.allowSalesReport),
+    allowSaleReversal: Boolean(limits.allowSaleReversal),
+    allowDiscount: Boolean(limits.allowDiscount),
+    allowInventoryEdit: Boolean(limits.allowInventoryEdit),
+    allowRestock: Boolean(limits.allowRestock),
+    allowStockLedger: Boolean(limits.allowStockLedger),
+    allowSettings: Boolean(limits.allowSettings),
+  };
+}
+
 function buildSettingsCreatePayload(shopId: string, settings: StoreSettings) {
   const nowIso = new Date().toISOString();
   return stripUndefined({
@@ -258,6 +281,26 @@ function buildSettingsCreatePayload(shopId: string, settings: StoreSettings) {
       : undefined,
     multiBranchEnabled: settings.multiBranchEnabled ?? true,
     lastSyncedAt: settings.lastSyncedAt ?? null,
+    pinEnabled: settings.pinEnabled !== undefined ? Boolean(settings.pinEnabled) : undefined,
+    pinSalt:
+      settings.pinSalt === null
+        ? null
+        : settings.pinSalt
+        ? clampStr(settings.pinSalt, 64)
+        : undefined,
+    adminPinHash:
+      settings.adminPinHash === null
+        ? null
+        : settings.adminPinHash
+        ? clampStr(settings.adminPinHash, 128)
+        : undefined,
+    userPinHash:
+      settings.userPinHash === null
+        ? null
+        : settings.userPinHash
+        ? clampStr(settings.userPinHash, 128)
+        : undefined,
+    userLimits: sanitizeUserLimits(settings.userLimits),
     updatedAt: clampStr(settings.updatedAt || nowIso, 64),
     serverCreatedAt: serverTimestamp(),
     serverUpdatedAt: serverTimestamp(),
@@ -281,6 +324,26 @@ function buildSettingsUpdatePayload(settings: StoreSettings, shopId = DEFAULT_SH
       : undefined,
     multiBranchEnabled: settings.multiBranchEnabled ?? true,
     lastSyncedAt: settings.lastSyncedAt ?? null,
+    pinEnabled: settings.pinEnabled !== undefined ? Boolean(settings.pinEnabled) : undefined,
+    pinSalt:
+      settings.pinSalt === null
+        ? null
+        : settings.pinSalt
+        ? clampStr(settings.pinSalt, 64)
+        : undefined,
+    adminPinHash:
+      settings.adminPinHash === null
+        ? null
+        : settings.adminPinHash
+        ? clampStr(settings.adminPinHash, 128)
+        : undefined,
+    userPinHash:
+      settings.userPinHash === null
+        ? null
+        : settings.userPinHash
+        ? clampStr(settings.userPinHash, 128)
+        : undefined,
+    userLimits: sanitizeUserLimits(settings.userLimits),
     updatedAt: clampStr(settings.updatedAt || new Date().toISOString(), 64),
     serverUpdatedAt: serverTimestamp(),
   });
@@ -1569,6 +1632,15 @@ export async function reconcileAndSyncFirestore(params: {
     const baseSettings: StoreSettings = {
       ...(remoteSettings ?? localSnapshot.settings),
       ...localSnapshot.settings,
+      ...(remoteSettings?.adminPinHash && !localSnapshot.settings.adminPinHash
+        ? {
+            pinEnabled: remoteSettings.pinEnabled,
+            pinSalt: remoteSettings.pinSalt,
+            adminPinHash: remoteSettings.adminPinHash,
+            userPinHash: remoteSettings.userPinHash,
+            userLimits: remoteSettings.userLimits,
+          }
+        : {}),
       shopId: effectiveShopId,
       lastSyncedAt: syncedAtIso,
       updatedAt: syncedAtIso,

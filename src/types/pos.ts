@@ -131,6 +131,19 @@ export interface StockMovement {
 
 export type ThemeMode = 'light' | 'dark';
 
+export type UserRole = 'admin' | 'user';
+
+export interface UserFunctionLimits {
+  allowBranchChange: boolean;
+  allowSalesReport: boolean;
+  allowSaleReversal: boolean;
+  allowDiscount: boolean;
+  allowInventoryEdit: boolean;
+  allowRestock: boolean;
+  allowStockLedger: boolean;
+  allowSettings: boolean;
+}
+
 export interface StoreSettings {
   id: 'default';
   shopId?: string;
@@ -147,5 +160,10 @@ export interface StoreSettings {
   activeBranchId?: string;
   multiBranchEnabled?: boolean;
   lastSyncedAt: string | null;
+  pinEnabled?: boolean;
+  pinSalt?: string | null;
+  adminPinHash?: string | null;
+  userPinHash?: string | null;
+  userLimits?: UserFunctionLimits;
   updatedAt?: string;
 }

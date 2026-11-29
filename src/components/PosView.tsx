@@ -30,6 +30,7 @@ interface PosViewProps {
   shouldBlinkLowStock?: boolean;
   onOpenLowStockModal?: () => void;
   lang: Language;
+  canApplyDiscount?: boolean;
   onCompleteSale: (params: {
     cart: CartItem[];
     discount: number;
@@ -61,6 +62,7 @@ export const PosView: React.FC<PosViewProps> = ({
   shouldBlinkLowStock = false,
   onOpenLowStockModal,
   lang,
+  canApplyDiscount = true,
   onCompleteSale,
   onOpenReversal,
 }) => {
@@ -223,7 +225,9 @@ export const PosView: React.FC<PosViewProps> = ({
     () => cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0),
     [cart]
   );
-  const discount = Math.min(Math.max(0, Number(discountInput) || 0), subtotal);
+  const discount = canApplyDiscount
+    ? Math.min(Math.max(0, Number(discountInput) || 0), subtotal)
+    : 0;
   const total = subtotal - discount;
   const cashReceived = Number(cashReceivedInput) || 0;
   const changeDue = paymentMethod === 'cash' ? Math.max(0, cashReceived - total) : 0;
@@ -679,20 +683,22 @@ export const PosView: React.FC<PosViewProps> = ({
               <span>{t(UI_TEXT.pos.subtotal, lang)}</span>
               <span className="font-mono-num">{formatMMK(subtotal, lang)}</span>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <label htmlFor="discount-input" className="text-[var(--text-secondary)]">
-                {t(UI_TEXT.pos.discount, lang)} (Ks)
-              </label>
-              <input
-                id="discount-input"
-                type="number"
-                min="0"
-                value={discountInput}
-                onChange={(e) => setDiscountInput(e.target.value)}
-                placeholder="0"
-                className="w-28 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2.5 py-1 text-right text-sm font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
-              />
-            </div>
+            {canApplyDiscount && (
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="discount-input" className="text-[var(--text-secondary)]">
+                  {t(UI_TEXT.pos.discount, lang)} (Ks)
+                </label>
+                <input
+                  id="discount-input"
+                  type="number"
+                  min="0"
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  placeholder="0"
+                  className="w-28 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2.5 py-1 text-right text-sm font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+            )}
             <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-base font-bold text-[var(--text-primary)]">
               <span>{t(UI_TEXT.pos.total, lang)}</span>
               <span className="font-mono-num text-lg text-[var(--accent-text)]">
@@ -917,20 +923,22 @@ export const PosView: React.FC<PosViewProps> = ({
                   <span>{t(UI_TEXT.pos.subtotal, lang)}</span>
                   <span className="font-mono-num font-medium">{formatMMK(subtotal, lang)}</span>
                 </div>
-                <div className="flex items-center justify-between gap-3">
-                  <label htmlFor="modal-discount-input" className="text-[var(--text-secondary)]">
-                    {t(UI_TEXT.pos.discount, lang)} (Ks)
-                  </label>
-                  <input
-                    id="modal-discount-input"
-                    type="number"
-                    min="0"
-                    value={discountInput}
-                    onChange={(e) => setDiscountInput(e.target.value)}
-                    placeholder="0"
-                    className="w-32 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2.5 py-1.5 text-right text-sm font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
-                  />
-                </div>
+                {canApplyDiscount && (
+                  <div className="flex items-center justify-between gap-3">
+                    <label htmlFor="modal-discount-input" className="text-[var(--text-secondary)]">
+                      {t(UI_TEXT.pos.discount, lang)} (Ks)
+                    </label>
+                    <input
+                      id="modal-discount-input"
+                      type="number"
+                      min="0"
+                      value={discountInput}
+                      onChange={(e) => setDiscountInput(e.target.value)}
+                      placeholder="0"
+                      className="w-32 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2.5 py-1.5 text-right text-sm font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                    />
+                  </div>
+                )}
                 <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-base font-bold text-[var(--text-primary)]">
                   <span>{t(UI_TEXT.pos.total, lang)}</span>
                   <span className="font-mono-num text-lg text-emerald-600 dark:text-emerald-400">

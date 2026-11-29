@@ -486,6 +486,25 @@
           "type": "string",
           "maxLength": 64
         },
+        "pinEnabled": {
+          "type": "boolean"
+        },
+        "pinSalt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "adminPinHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userPinHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userLimits": {
+          "type": "object",
+          "description": "Admin-managed function permissions map for User/Staff PIN sessions."
+        },
         "updatedAt": {
           "type": "string",
           "maxLength": 64

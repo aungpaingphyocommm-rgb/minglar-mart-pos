@@ -7,12 +7,15 @@ import {
   Cloud,
   CloudOff,
   Globe,
+  Lock,
   Menu,
   Package,
   Plus,
   Settings,
+  ShieldCheck,
   ShoppingCart,
   Store,
+  UserCheck,
   Wifi,
   X,
 } from 'lucide-react';
@@ -21,6 +24,7 @@ import { BranchTransferModal } from './components/BranchTransferModal';
 import { CsvImportModal } from './components/CsvImportModal';
 import { InventoryView } from './components/InventoryView';
 import { LowStockModal } from './components/LowStockModal';
+import { PinLockModal, PinModalMode } from './components/PinLockModal';
 import { PosView } from './components/PosView';
 import { ProductFormModal } from './components/ProductFormModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -102,8 +106,16 @@ import {
   StockMovement,
   StoreSettings,
   ThemeMode,
+  UserFunctionLimits,
+  UserRole,
 } from './types/pos';
 import { CsvImportCandidate } from './utils/csvParser';
+import {
+  ADMIN_FULL_LIMITS,
+  isPinConfigured,
+  isPinLockActive,
+  normalizeUserLimits,
+} from './utils/pinCrypto';
 
 const THEME_CACHE_KEY = 'mingalar_pos_theme';
 const LOW_STOCK_BLINK_KEY = 'mingalar_pos_low_stock_blink';
@@ -166,6 +178,13 @@ export default function App() {
 
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [cloudSettingsChecked, setCloudSettingsChecked] = useState(false);
+  const [sessionRole, setSessionRole] = useState<UserRole | null>(null);
+  const [elevateState, setElevateState] = useState<{
+    open: boolean;
+    reason: string | null;
+    onGranted?: () => void;
+  }>({ open: false, reason: null });
   const [firestoreMeta, setFirestoreMeta] = useState({
     active: false,
     persistenceEnabled: false,
@@ -411,6 +430,7 @@ export default function App() {
       },
       onSettings: (remoteSettings, meta) => {
         if (remoteSettings) {
+          setCloudSettingsChecked(true);
           setSettings((prev) => {
             const merged: StoreSettings = {
               ...prev,
@@ -425,6 +445,7 @@ export default function App() {
           });
           setLang(remoteSettings.defaultLanguage);
         } else if (meta && !meta.fromCache) {
+          setCloudSettingsChecked(true);
           void ensureSettingsDocExists(activeShopId, latestSnapshotRef.current.settings);
         }
       },
@@ -450,6 +471,110 @@ export default function App() {
     activeShopId,
     handleFirestoreSyncError,
   ]);
+
+  // Fallback timer so initial cloud settings check never blocks PIN setup if network is slow
+  useEffect(() => {
+    if (cloudSettingsChecked) return;
+    if (!isCloudSignedIn || isOffline) {
+      setCloudSettingsChecked(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setCloudSettingsChecked(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [cloudSettingsChecked, isCloudSignedIn, isOffline]);
+
+  const pinConfigured = isPinConfigured(settings);
+  const pinLockActive = isPinLockActive(settings);
+  const waitingForInitialCloudPinCheck =
+    !loading && isCloudSignedIn && !isOffline && !cloudSettingsChecked && !pinConfigured;
+  const needsInitialPinSetup =
+    !loading && !waitingForInitialCloudPinCheck && settings.pinEnabled !== false && !pinConfigured;
+  const effectiveRole: UserRole = pinLockActive ? sessionRole ?? 'user' : 'admin';
+
+  const effectiveLimits: UserFunctionLimits = useMemo(() => {
+    if (!pinLockActive || sessionRole === 'admin') {
+      return ADMIN_FULL_LIMITS;
+    }
+    return normalizeUserLimits(settings.userLimits);
+  }, [pinLockActive, sessionRole, settings.userLimits]);
+
+  const canAccessTab = useCallback(
+    (tab: NavTab): boolean => {
+      if (tab === 'pos' || tab === 'inventory') return true;
+      if (tab === 'movements') return effectiveLimits.allowStockLedger;
+      if (tab === 'sales') return effectiveLimits.allowSalesReport;
+      if (tab === 'settings') return effectiveLimits.allowSettings;
+      return true;
+    },
+    [effectiveLimits]
+  );
+
+  useEffect(() => {
+    if (!canAccessTab(activeTab)) {
+      setActiveTab('pos');
+    }
+  }, [activeTab, canAccessTab]);
+
+  const requestAdminAccess = useCallback(
+    (reason: string, onGranted?: () => void) => {
+      setElevateState({ open: true, reason, onGranted });
+    },
+    []
+  );
+
+  const handleSelectTab = useCallback(
+    (tab: NavTab) => {
+      if (canAccessTab(tab)) {
+        setActiveTab(tab);
+        setMobileMenuOpen(false);
+        return;
+      }
+      const label =
+        tab === 'sales'
+          ? lang === 'mm'
+            ? 'အရောင်းအစီရင်ခံစာ ကြည့်ရှုရန် Admin PIN ထည့်ပါ'
+            : 'Enter Admin PIN to open Sales Report'
+          : tab === 'movements'
+          ? lang === 'mm'
+            ? 'စတော့မှတ်တမ်း ကြည့်ရှုရန် Admin PIN ထည့်ပါ'
+            : 'Enter Admin PIN to open Stock Ledger'
+          : lang === 'mm'
+          ? 'ဆက်တင်သို့ ဝင်ရောက်ရန် Admin PIN ထည့်ပါ'
+          : 'Enter Admin PIN to open Settings';
+      setMobileMenuOpen(false);
+      requestAdminAccess(label, () => setActiveTab(tab));
+    },
+    [canAccessTab, lang, requestAdminAccess]
+  );
+
+  const handleCompletePinSetup = useCallback(
+    async (payload: {
+      pinEnabled: boolean;
+      pinSalt?: string;
+      adminPinHash?: string;
+      userPinHash?: string | null;
+      userLimits: UserFunctionLimits;
+    }) => {
+      const updated: StoreSettings = {
+        ...settings,
+        shopId: resolveShopId(settings.shopId),
+        pinEnabled: payload.pinEnabled,
+        pinSalt: payload.pinSalt ?? settings.pinSalt,
+        adminPinHash: payload.adminPinHash ?? settings.adminPinHash,
+        userPinHash:
+          payload.userPinHash !== undefined ? payload.userPinHash : settings.userPinHash,
+        userLimits: payload.userLimits,
+        updatedAt: new Date().toISOString(),
+      };
+      setSettings(updated);
+      setSessionRole('admin');
+      await saveSettings(updated);
+      if (isCloudSignedIn) {
+        syncSettingsToFirestore(activeShopId, updated, handleFirestoreSyncError);
+      }
+    },
+    [settings, isCloudSignedIn, activeShopId, handleFirestoreSyncError]
+  );
 
   // Run one-time auto-dedup on app start (merges branchStocks, migrates ownerId_* docs to fixed IDs, backfills shopId)
   useEffect(() => {
@@ -892,11 +1017,26 @@ export default function App() {
   };
 
   const handleSaveSettings = async (next: StoreSettings) => {
+    const wasPinActive = isPinLockActive(settings);
+    const shouldProtectPinFields = wasPinActive && effectiveRole !== 'admin';
     const updated: StoreSettings = {
       ...next,
+      ...(shouldProtectPinFields
+        ? {
+            pinEnabled: settings.pinEnabled,
+            pinSalt: settings.pinSalt,
+            adminPinHash: settings.adminPinHash,
+            userPinHash: settings.userPinHash,
+            userLimits: settings.userLimits,
+          }
+        : {}),
       shopId: resolveShopId(next.shopId),
       updatedAt: new Date().toISOString(),
     };
+    if (!wasPinActive && isPinLockActive(updated) && sessionRole === null) {
+      setSessionRole('admin');
+    }
+    setSettings(updated);
     await saveSettings(updated);
     setLang(updated.defaultLanguage);
     if (updated.theme) {
@@ -1118,18 +1258,22 @@ export default function App() {
         <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-[var(--text-muted)]">
           {navItems.map((item) => {
             const active = activeTab === item.id;
+            const locked = !canAccessTab(item.id);
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onClick={() => handleSelectTab(item.id)}
+                className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                   active
                     ? 'border-[var(--accent-primary)] text-[var(--accent-text)] font-semibold'
+                    : locked
+                    ? 'border-transparent opacity-70 hover:text-[var(--text-primary)]'
                     : 'border-transparent hover:text-[var(--text-primary)]'
                 }`}
               >
-                {t(item.label, lang)}
+                <span>{t(item.label, lang)}</span>
+                {locked && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
               </button>
             );
           })}
@@ -1137,17 +1281,19 @@ export default function App() {
 
         {/* Zone 3: 1 Primary Action + Mobile Drawer Toggle */}
         <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setEditingProduct(null);
-              setProductModalOpen(true);
-            }}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t(UI_TEXT.inventory.addProduct, lang)}</span>
-          </button>
+          {effectiveLimits.allowInventoryEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProduct(null);
+                setProductModalOpen(true);
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t(UI_TEXT.inventory.addProduct, lang)}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1166,22 +1312,23 @@ export default function App() {
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const locked = !canAccessTab(item.id);
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium cursor-pointer ${
+                onClick={() => handleSelectTab(item.id)}
+                className={`w-full flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium cursor-pointer ${
                   active
                     ? 'bg-[var(--nav-active-bg)] text-[var(--accent-text)] font-semibold'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{t(item.label, lang)}</span>
+                <span className="flex items-center gap-3">
+                  <Icon className="w-4 h-4" />
+                  <span>{t(item.label, lang)}</span>
+                </span>
+                {locked && <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
               </button>
             );
           })}
@@ -1248,36 +1395,85 @@ export default function App() {
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Active Branch Switcher (only shown when Multi-Branch Mode is On) */}
           {multiBranchEnabled && (
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
-              <Store className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-              <select
-                aria-label={lang === 'mm' ? 'ဆိုင်ခွဲရွေးချယ်ရန်' : 'Select active store branch'}
-                value={activeBranch.id}
-                onChange={(e) => {
-                  if (e.target.value === '__manage__') {
-                    setActiveTab('settings');
-                  } else {
-                    handleSelectBranch(e.target.value);
-                  }
-                }}
-                className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer max-w-[200px] truncate"
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                    {b.code} · {lang === 'mm' ? b.nameMm : b.nameEn}
+            effectiveLimits.allowBranchChange ? (
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+                <Store className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <select
+                  aria-label={lang === 'mm' ? 'ဆိုင်ခွဲရွေးချယ်ရန်' : 'Select active store branch'}
+                  value={activeBranch.id}
+                  onChange={(e) => {
+                    if (e.target.value === '__manage__') {
+                      handleSelectTab('settings');
+                    } else {
+                      handleSelectBranch(e.target.value);
+                    }
+                  }}
+                  className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer max-w-[200px] truncate"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                      {b.code} · {lang === 'mm' ? b.nameMm : b.nameEn}
+                    </option>
+                  ))}
+                  <option value="__manage__" className="bg-[var(--bg-surface)] text-[var(--accent-text)]">
+                    + {lang === 'mm' ? 'ဆိုင်ခွဲများ စီမံရန်...' : 'Manage Branches...'}
                   </option>
-                ))}
-                <option value="__manage__" className="bg-[var(--bg-surface)] text-[var(--accent-text)]">
-                  + {lang === 'mm' ? 'ဆိုင်ခွဲများ စီမံရန်...' : 'Manage Branches...'}
-                </option>
-              </select>
-            </div>
+                </select>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  requestAdminAccess(
+                    lang === 'mm'
+                      ? 'ဆိုင်ခွဲပြောင်းလဲရန် Admin PIN လိုအပ်ပါသည်'
+                      : 'Admin PIN required to change branch'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+              >
+                <Store className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span className="max-w-[160px] truncate">
+                  {activeBranch.code} · {lang === 'mm' ? activeBranch.nameMm : activeBranch.nameEn}
+                </span>
+                <Lock className="w-3 h-3 text-amber-500 shrink-0" />
+              </button>
+            )
+          )}
+
+          {/* Active Role Badge + Lock / Switch PIN */}
+          {pinLockActive && (
+            <button
+              type="button"
+              onClick={() => setSessionRole(null)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                effectiveRole === 'admin'
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                  : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+              }`}
+              title={lang === 'mm' ? 'Lock ချ / PIN ပြောင်းဝင်မည်' : 'Lock / Switch PIN'}
+            >
+              {effectiveRole === 'admin' ? (
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {effectiveRole === 'admin'
+                  ? 'Admin'
+                  : lang === 'mm'
+                  ? 'User (ကန့်သတ်)'
+                  : 'Staff User'}
+              </span>
+              <span aria-hidden="true" className="opacity-50">·</span>
+              <Lock className="w-3 h-3 shrink-0" />
+            </button>
           )}
 
           {/* Cloud Sync Quick Status */}
           <button
             type="button"
-            onClick={() => setActiveTab('settings')}
+            onClick={() => handleSelectTab('settings')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Cloud
@@ -1334,7 +1530,7 @@ export default function App() {
 
       {/* Main Content Workspace */}
       <main className="flex-1 px-4 sm:px-6 py-5 max-w-[1440px] w-full mx-auto">
-        {loading ? (
+        {loading || waitingForInitialCloudPinCheck ? (
           <div className="space-y-4">
             <div className="h-10 w-64 rounded-lg bg-[var(--bg-surface-muted)] animate-pulse" />
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1342,6 +1538,10 @@ export default function App() {
               <div className="h-40 rounded-xl bg-[var(--bg-surface-muted)] animate-pulse" />
               <div className="h-40 rounded-xl bg-[var(--bg-surface-muted)] animate-pulse" />
             </div>
+          </div>
+        ) : pinLockActive && sessionRole === null ? (
+          <div className="flex items-center justify-center py-24 text-sm text-[var(--text-muted)]">
+            {lang === 'mm' ? 'PIN ဖြင့် လုံခြုံရေးပိတ်ထားပါသည်' : 'POS Locked — Enter PIN to continue'}
           </div>
         ) : activeTab === 'pos' ? (
           <PosView
@@ -1355,8 +1555,13 @@ export default function App() {
             shouldBlinkLowStock={shouldBlinkLowStock}
             onOpenLowStockModal={handleOpenLowStockModal}
             lang={lang}
+            canApplyDiscount={effectiveLimits.allowDiscount}
             onCompleteSale={handleCompleteSale}
-            onOpenReversal={() => setReversalModalState({ isOpen: true, initialSale: null })}
+            onOpenReversal={
+              effectiveLimits.allowSaleReversal
+                ? () => setReversalModalState({ isOpen: true, initialSale: null })
+                : undefined
+            }
           />
         ) : activeTab === 'inventory' ? (
           <InventoryView
@@ -1367,6 +1572,8 @@ export default function App() {
             shouldBlinkLowStock={shouldBlinkLowStock}
             onOpenLowStockModal={handleOpenLowStockModal}
             lang={lang}
+            canEditProducts={effectiveLimits.allowInventoryEdit}
+            canRestock={effectiveLimits.allowRestock}
             onAddNew={() => {
               setEditingProduct(null);
               setProductModalOpen(true);
@@ -1380,7 +1587,7 @@ export default function App() {
             onTransfer={(prod) => setTransferProduct(prod)}
             onDelete={handleDeleteProduct}
           />
-        ) : activeTab === 'movements' ? (
+        ) : activeTab === 'movements' && effectiveLimits.allowStockLedger ? (
           <StockLedgerView
             movements={movements}
             branches={branches}
@@ -1388,7 +1595,7 @@ export default function App() {
             multiBranchEnabled={multiBranchEnabled}
             lang={lang}
           />
-        ) : activeTab === 'sales' ? (
+        ) : activeTab === 'sales' && effectiveLimits.allowSalesReport ? (
           <SalesReportView
             sales={sales}
             branches={branches}
@@ -1399,10 +1606,11 @@ export default function App() {
             onOpenLowStockModal={handleOpenLowStockModal}
             lang={lang}
             isOffline={isOffline}
+            canReverseSale={effectiveLimits.allowSaleReversal}
             onViewReceipt={(sale) => setReceiptSale(sale)}
             onReverseSale={(sale) => setReversalModalState({ isOpen: true, initialSale: sale })}
           />
-        ) : (
+        ) : activeTab === 'settings' && effectiveLimits.allowSettings ? (
           <SettingsView
             settings={settings}
             branches={branches}
@@ -1453,8 +1661,18 @@ export default function App() {
             lowStockBlinkSnoozed={isBlinkSnoozed}
             onToggleLowStockBlink={handleToggleLowStockBlink}
             onResumeLowStockBlink={handleResumeLowStockBlink}
+            currentRole={effectiveRole}
+            canManageBranches={effectiveLimits.allowBranchChange}
+            onLockApp={() => setSessionRole(null)}
+            onRequestAdminElevate={() =>
+              requestAdminAccess(
+                lang === 'mm'
+                  ? 'PIN နှင့် User ခွင့်ပြုချက်များ စီမံရန် Admin PIN ထည့်ပါ'
+                  : 'Enter Admin PIN to manage PINs & limits'
+              )
+            }
           />
-        )}
+        ) : null}
       </main>
 
       {/* Modals */}
@@ -1469,7 +1687,11 @@ export default function App() {
           setReceiptSale(null);
           setLastSaleStockMsg(null);
         }}
-        onReverseSale={(sale) => setReversalModalState({ isOpen: true, initialSale: sale })}
+        onReverseSale={
+          effectiveLimits.allowSaleReversal
+            ? (sale) => setReversalModalState({ isOpen: true, initialSale: sale })
+            : undefined
+        }
       />
 
       <SaleReversalModal
@@ -1538,9 +1760,59 @@ export default function App() {
         lang={lang}
         isSnoozed={isBlinkSnoozed}
         onClose={() => setLowStockModalOpen(false)}
-        onRestock={(prod) => setRestockProduct(prod)}
+        onRestock={(prod) => {
+          if (effectiveLimits.allowRestock) {
+            setRestockProduct(prod);
+          } else {
+            requestAdminAccess(
+              lang === 'mm'
+                ? 'စတော့ဖြည့်တင်းရန် Admin PIN လိုအပ်ပါသည်'
+                : 'Enter Admin PIN to restock inventory',
+              () => setRestockProduct(prod)
+            );
+          }
+        }}
         onOpenInventory={() => setActiveTab('inventory')}
       />
+
+      {/* First-Run PIN Setup, Full Lock Screen, or Admin Elevation Prompt */}
+      {(() => {
+        const isLockedScreen = !loading && pinLockActive && sessionRole === null;
+        const pinModalMode: PinModalMode = needsInitialPinSetup
+          ? 'setup'
+          : isLockedScreen
+          ? 'unlock'
+          : 'elevate';
+        const pinModalOpen = needsInitialPinSetup || isLockedScreen || elevateState.open;
+
+        return (
+          <PinLockModal
+            isOpen={pinModalOpen}
+            mode={pinModalMode}
+            settings={settings}
+            branchLabel={`${activeBranch.code} · ${lang === 'mm' ? activeBranch.nameMm : activeBranch.nameEn}`}
+            lang={lang}
+            promptReason={elevateState.reason}
+            onChangeLang={setLang}
+            onUnlockSuccess={(role) => {
+              setSessionRole(role);
+              if (elevateState.open) {
+                const cb = elevateState.onGranted;
+                setElevateState({ open: false, reason: null });
+                if (role === 'admin' && cb) {
+                  cb();
+                }
+              }
+            }}
+            onCompleteSetup={handleCompletePinSetup}
+            onClose={
+              pinModalMode === 'elevate'
+                ? () => setElevateState({ open: false, reason: null })
+                : undefined
+            }
+          />
+        );
+      })()}
     </div>
   );
 }

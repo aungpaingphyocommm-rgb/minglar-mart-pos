@@ -199,6 +199,7 @@ service cloud.firestore {
         'id', 'shopId', 'ownerId', 'storeNameMm', 'storeNameEn', 'phone',
         'addressMm', 'addressEn', 'receiptFooterMm', 'receiptFooterEn',
         'defaultLanguage', 'theme', 'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt',
+        'pinEnabled', 'pinSalt', 'adminPinHash', 'userPinHash', 'userLimits',
         'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
       ])
       && data.id is string && data.id.size() <= 128
@@ -216,6 +217,18 @@ service cloud.firestore {
       && isOptionalString(data, 'activeBranchId', 128)
       && (!('multiBranchEnabled' in data) || data.multiBranchEnabled is bool)
       && (!('lastSyncedAt' in data) || data.lastSyncedAt == null || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64))
+      && (!('pinEnabled' in data) || data.pinEnabled is bool)
+      && (!('pinSalt' in data) || data.pinSalt == null || (data.pinSalt is string && data.pinSalt.size() <= 64))
+      && (!('adminPinHash' in data) || data.adminPinHash == null || (data.adminPinHash is string && data.adminPinHash.size() <= 128))
+      && (!('userPinHash' in data) || data.userPinHash == null || (data.userPinHash is string && data.userPinHash.size() <= 128))
+      && (!('userLimits' in data) || (
+        data.userLimits is map
+        && data.userLimits.size() <= 12
+        && data.userLimits.keys().hasOnly([
+          'allowBranchChange', 'allowSalesReport', 'allowSaleReversal', 'allowDiscount',
+          'allowInventoryEdit', 'allowRestock', 'allowStockLedger', 'allowSettings'
+        ])
+      ))
       && data.updatedAt is string && data.updatedAt.size() <= 64
       && (!('serverCreatedAt' in data) || data.serverCreatedAt is timestamp)
       && data.serverUpdatedAt is timestamp;
@@ -394,7 +407,9 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'shopId', 'storeNameMm', 'storeNameEn', 'phone', 'addressMm', 'addressEn',
               'receiptFooterMm', 'receiptFooterEn', 'defaultLanguage', 'theme',
-              'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt', 'updatedAt', 'serverUpdatedAt'
+              'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt',
+              'pinEnabled', 'pinSalt', 'adminPinHash', 'userPinHash', 'userLimits',
+              'updatedAt', 'serverUpdatedAt'
             ])
           )
           || (
@@ -402,7 +417,9 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'storeNameMm', 'storeNameEn', 'phone', 'addressMm', 'addressEn',
               'receiptFooterMm', 'receiptFooterEn', 'defaultLanguage', 'theme',
-              'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt', 'updatedAt', 'serverUpdatedAt'
+              'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt',
+              'pinEnabled', 'pinSalt', 'adminPinHash', 'userPinHash', 'userLimits',
+              'updatedAt', 'serverUpdatedAt'
             ])
           )
         );

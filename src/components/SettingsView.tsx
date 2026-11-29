@@ -5,20 +5,41 @@ import {
   CloudOff,
   Download,
   Edit3,
+  KeyRound,
+  Lock,
   Moon,
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Store,
   Sun,
   Trash2,
   Upload,
+  UserCheck,
   Wifi,
 } from 'lucide-react';
-import { SEED_MOVEMENTS, SEED_PRODUCTS, SEED_SALES } from '../data/seedData';
+import { DEFAULT_USER_LIMITS, SEED_MOVEMENTS, SEED_PRODUCTS, SEED_SALES } from '../data/seedData';
 import { FullStoreSnapshot } from '../db/offlineDb';
-import { Branch, Language, StoreSettings, ThemeMode } from '../types/pos';
+import {
+  Branch,
+  Language,
+  StoreSettings,
+  ThemeMode,
+  UserFunctionLimits,
+  UserRole,
+} from '../types/pos';
 import { formatDateTime } from '../utils/formatters';
+import {
+  ADMIN_FULL_LIMITS,
+  generatePinSalt,
+  hashPin,
+  isPinConfigured,
+  isValidPinFormat,
+  normalizeUserLimits,
+  verifyPin,
+} from '../utils/pinCrypto';
+import { USER_LIMIT_ITEMS } from './PinLockModal';
 
 interface SettingsViewProps {
   settings: StoreSettings;
@@ -72,6 +93,10 @@ interface SettingsViewProps {
   lowStockBlinkSnoozed: boolean;
   onToggleLowStockBlink: (enabled: boolean) => void;
   onResumeLowStockBlink: () => void;
+  currentRole: UserRole;
+  canManageBranches: boolean;
+  onLockApp: () => void;
+  onRequestAdminElevate: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -111,6 +136,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   lowStockBlinkSnoozed,
   onToggleLowStockBlink,
   onResumeLowStockBlink,
+  currentRole,
+  canManageBranches,
+  onLockApp,
+  onRequestAdminElevate,
 }) => {
   const [form, setForm] = useState<StoreSettings>(settings);
   const [statusMsg, setStatusMsg] = useState('');
@@ -126,6 +155,260 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmDeleteBranchId, setConfirmDeleteBranchId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Admin PIN & User Function Limits state
+  const [pinMsg, setPinMsg] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
+  const [currentAdminPinInput, setCurrentAdminPinInput] = useState('');
+  const [newAdminPinInput, setNewAdminPinInput] = useState('');
+  const [confirmAdminPinInput, setConfirmAdminPinInput] = useState('');
+  const [savingAdminPin, setSavingAdminPin] = useState(false);
+
+  const [newUserPinInput, setNewUserPinInput] = useState('');
+  const [confirmUserPinInput, setConfirmUserPinInput] = useState('');
+  const [savingUserPin, setSavingUserPin] = useState(false);
+
+  const effectiveUserLimits = normalizeUserLimits(settings.userLimits);
+  const hasAdminPin = isPinConfigured(settings);
+  const isPinEnabled = settings.pinEnabled !== false && hasAdminPin;
+
+  const showPinFeedback = (kind: 'ok' | 'err', msg: string) => {
+    setPinMsg({ kind, msg });
+    window.setTimeout(() => {
+      setPinMsg((prev) => (prev?.msg === msg ? null : prev));
+    }, 3500);
+  };
+
+  const handleToggleUserLimit = async (key: keyof UserFunctionLimits, nextValue: boolean) => {
+    try {
+      const nextLimits: UserFunctionLimits = {
+        ...effectiveUserLimits,
+        [key]: nextValue,
+      };
+      await onSaveSettings({
+        ...settings,
+        userLimits: nextLimits,
+      });
+      showPinFeedback(
+        'ok',
+        lang === 'mm' ? 'User ခွင့်ပြုချက်များ သိမ်းဆည်းပြီးပါပြီ' : 'User permission limits updated'
+      );
+    } catch (err) {
+      showPinFeedback('err', err instanceof Error ? err.message : 'Failed to update limits');
+    }
+  };
+
+  const handleApplyLimitPreset = async (presetLimits: UserFunctionLimits) => {
+    try {
+      await onSaveSettings({
+        ...settings,
+        userLimits: presetLimits,
+      });
+      showPinFeedback(
+        'ok',
+        lang === 'mm' ? 'User ခွင့်ပြုချက်များ သိမ်းဆည်းပြီးပါပြီ' : 'User permission preset applied'
+      );
+    } catch (err) {
+      showPinFeedback('err', err instanceof Error ? err.message : 'Failed to update limits');
+    }
+  };
+
+  const handleTogglePinLockEnabled = async (enabled: boolean) => {
+    if (enabled && !hasAdminPin) {
+      showPinFeedback(
+        'err',
+        lang === 'mm'
+          ? 'PIN Lock ဖွင့်ရန် Admin PIN ကို ဦးစွာ သတ်မှတ်ပေးပါ'
+          : 'Please set an Admin PIN first before enabling PIN Lock'
+      );
+      return;
+    }
+    try {
+      await onSaveSettings({
+        ...settings,
+        pinEnabled: enabled,
+      });
+      showPinFeedback(
+        'ok',
+        enabled
+          ? lang === 'mm'
+            ? 'PIN Lock စနစ် ဖွင့်ပြီးပါပြီ'
+            : 'PIN Lock enabled'
+          : lang === 'mm'
+          ? 'PIN Lock စနစ် ပိတ်ထားပါပြီ'
+          : 'PIN Lock disabled'
+      );
+    } catch (err) {
+      showPinFeedback('err', err instanceof Error ? err.message : 'Failed to toggle PIN Lock');
+    }
+  };
+
+  const handleSaveAdminPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingAdminPin) return;
+    if (!isValidPinFormat(newAdminPinInput)) {
+      showPinFeedback(
+        'err',
+        lang === 'mm'
+          ? 'Admin PIN သည် ဂဏန်း ၄ လုံးမှ ၈ လုံးအတွင်း ဖြစ်ရပါမည်'
+          : 'Admin PIN must be 4 to 8 digits'
+      );
+      return;
+    }
+    if (newAdminPinInput !== confirmAdminPinInput) {
+      showPinFeedback(
+        'err',
+        lang === 'mm'
+          ? 'Admin PIN အသစ် နှစ်ခု မတူညီပါ'
+          : 'Admin PIN confirmation does not match'
+      );
+      return;
+    }
+    setSavingAdminPin(true);
+    try {
+      if (hasAdminPin) {
+        const okCurrent = await verifyPin(
+          currentAdminPinInput,
+          settings.pinSalt,
+          settings.adminPinHash
+        );
+        if (!okCurrent) {
+          showPinFeedback(
+            'err',
+            lang === 'mm'
+              ? 'လက်ရှိ Admin PIN မှားယွင်းနေပါသည်'
+              : 'Current Admin PIN is incorrect'
+          );
+          return;
+        }
+      }
+      if (settings.pinSalt && settings.userPinHash) {
+        const matchesUser = await verifyPin(
+          newAdminPinInput,
+          settings.pinSalt,
+          settings.userPinHash
+        );
+        if (matchesUser) {
+          showPinFeedback(
+            'err',
+            lang === 'mm'
+              ? 'Admin PIN သည် User PIN နှင့် မတူညီရပါ'
+              : 'Admin PIN cannot be identical to User PIN'
+          );
+          return;
+        }
+      }
+
+      const salt = settings.pinSalt || generatePinSalt();
+      const nextAdminHash = await hashPin(newAdminPinInput, salt);
+      await onSaveSettings({
+        ...settings,
+        pinEnabled: true,
+        pinSalt: salt,
+        adminPinHash: nextAdminHash,
+        userLimits: effectiveUserLimits,
+      });
+      setCurrentAdminPinInput('');
+      setNewAdminPinInput('');
+      setConfirmAdminPinInput('');
+      showPinFeedback(
+        'ok',
+        lang === 'mm' ? 'Admin PIN သိမ်းဆည်းပြီးပါပြီ' : 'Admin PIN saved successfully'
+      );
+    } catch (err) {
+      showPinFeedback('err', err instanceof Error ? err.message : 'Failed to save Admin PIN');
+    } finally {
+      setSavingAdminPin(false);
+    }
+  };
+
+  const handleSaveUserPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingUserPin) return;
+    if (!hasAdminPin) {
+      showPinFeedback(
+        'err',
+        lang === 'mm'
+          ? 'User PIN မသတ်မှတ်မီ Admin PIN ကို ဦးစွာ သတ်မှတ်ပါ'
+          : 'Please set an Admin PIN before setting a Staff User PIN'
+      );
+      return;
+    }
+    if (!isValidPinFormat(newUserPinInput)) {
+      showPinFeedback(
+        'err',
+        lang === 'mm'
+          ? 'User PIN သည် ဂဏန်း ၄ လုံးမှ ၈ လုံးအတွင်း ဖြစ်ရပါမည်'
+          : 'User PIN must be 4 to 8 digits'
+      );
+      return;
+    }
+    if (newUserPinInput !== confirmUserPinInput) {
+      showPinFeedback(
+        'err',
+        lang === 'mm'
+          ? 'User PIN နှစ်ခု မတူညီပါ'
+          : 'User PIN confirmation does not match'
+      );
+      return;
+    }
+    setSavingUserPin(true);
+    try {
+      const matchesAdmin = await verifyPin(
+        newUserPinInput,
+        settings.pinSalt,
+        settings.adminPinHash
+      );
+      if (matchesAdmin) {
+        showPinFeedback(
+          'err',
+          lang === 'mm'
+            ? 'User PIN သည် Admin PIN နှင့် မတူညီရပါ'
+            : 'User PIN must be different from Admin PIN'
+        );
+        return;
+      }
+      const salt = settings.pinSalt || generatePinSalt();
+      const nextUserHash = await hashPin(newUserPinInput, salt);
+      await onSaveSettings({
+        ...settings,
+        pinEnabled: true,
+        pinSalt: salt,
+        userPinHash: nextUserHash,
+        userLimits: effectiveUserLimits,
+      });
+      setNewUserPinInput('');
+      setConfirmUserPinInput('');
+      showPinFeedback(
+        'ok',
+        lang === 'mm' ? 'User / ဝန်ထမ်း PIN သိမ်းဆည်းပြီးပါပြီ' : 'Staff User PIN saved successfully'
+      );
+    } catch (err) {
+      showPinFeedback('err', err instanceof Error ? err.message : 'Failed to save Staff User PIN');
+    } finally {
+      setSavingUserPin(false);
+    }
+  };
+
+  const handleClearUserPin = async () => {
+    if (savingUserPin) return;
+    setSavingUserPin(true);
+    try {
+      await onSaveSettings({
+        ...settings,
+        userPinHash: null,
+      });
+      setNewUserPinInput('');
+      setConfirmUserPinInput('');
+      showPinFeedback(
+        'ok',
+        lang === 'mm' ? 'User / ဝန်ထမ်း PIN ဖယ်ရှားပြီးပါပြီ' : 'Staff User PIN removed'
+      );
+    } catch (err) {
+      showPinFeedback('err', err instanceof Error ? err.message : 'Failed to remove Staff User PIN');
+    } finally {
+      setSavingUserPin(false);
+    }
+  };
 
   const handleManualSync = async () => {
     if (syncing) return;
@@ -192,7 +475,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSaveSettings({ ...form, theme });
+    await onSaveSettings({
+      ...form,
+      pinEnabled: settings.pinEnabled,
+      pinSalt: settings.pinSalt,
+      adminPinHash: settings.adminPinHash,
+      userPinHash: settings.userPinHash,
+      userLimits: settings.userLimits,
+      theme,
+    });
     setStatusMsg(lang === 'mm' ? 'ဆိုင်အချက်အလက်များ သိမ်းဆည်းပြီးပါပြီ' : 'Store settings saved');
     window.setTimeout(() => setStatusMsg(''), 2500);
   };
@@ -251,7 +542,336 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
+      {/* Admin PIN & User Function Limits Management Panel */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3.5">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-5 h-5 text-[var(--accent-text)] mt-0.5 shrink-0" />
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                {lang === 'mm'
+                  ? 'Admin PIN နှင့် ဝန်ထမ်း (User) လုပ်ဆောင်ခွင့် ကန့်သတ်ချက်များ'
+                  : 'Admin PIN & User Function Limits'}
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                {lang === 'mm'
+                  ? 'Admin PIN ဖြင့် စနစ်အားလုံးကို အသုံးပြုနိုင်ပြီး User PIN ဖြင့် ဝင်ရောက်သူများအတွက် ခွင့်ပြုချက်များကို စီမံနိုင်သည်'
+                  : 'Admin PIN has unrestricted access. Configure which features Staff User PIN sessions can access across all synced devices.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {currentRole === 'admin' && isPinEnabled && (
+              <button
+                type="button"
+                onClick={onLockApp}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                <span>{lang === 'mm' ? 'Lock ချ / User ပြောင်းမည်' : 'Lock / Switch User'}</span>
+              </button>
+            )}
+
+            {currentRole === 'admin' ? (
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePinLockEnabled(true)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    isPinEnabled
+                      ? 'bg-[var(--accent-primary)] text-white shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {lang === 'mm' ? 'PIN ဖွင့် (ON)' : 'PIN ON'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePinLockEnabled(false)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    !isPinEnabled
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {lang === 'mm' ? 'PIN ပိတ် (OFF)' : 'PIN OFF'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequestAdminElevate}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 px-3.5 py-2 text-xs font-bold text-slate-950 cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{lang === 'mm' ? 'Admin PIN ဖြင့် စီမံရန်' : 'Unlock Admin Controls'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {pinMsg && (
+          <div
+            className={`rounded-lg border px-3.5 py-2 text-xs font-medium flex items-center gap-2 ${
+              pinMsg.kind === 'ok'
+                ? 'border-[var(--accent-soft-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300'
+            }`}
+          >
+            {pinMsg.kind === 'ok' && <Check className="w-4 h-4 shrink-0" />}
+            <span>{pinMsg.msg}</span>
+          </div>
+        )}
+
+        {currentRole !== 'admin' ? (
+          <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+            {lang === 'mm'
+              ? 'လက်ရှိတွင် Staff User PIN ဖြင့် ဝင်ရောက်ထားပါသည်။ PIN နံပါတ်များနှင့် User လုပ်ဆောင်ခွင့်များကို ပြင်ဆင်ရန် Admin PIN ဖြင့် ဝင်ရောက်ပေးပါ။'
+              : 'Signed in with Staff User PIN. Unlock with Admin PIN to change PINs or manage user permission limits.'}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* User Function Limits Matrix */}
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+                    {lang === 'mm'
+                      ? 'User PIN လုပ်ဆောင်ခွင့် ကန့်သတ်ချက်များ (Admin မှ စီမံရန်)'
+                      : 'Staff User Function Permissions (Managed by Admin)'}
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    {lang === 'mm'
+                      ? 'ပိတ်ထားသော (OFF) လုပ်ဆောင်ချက်များကို User PIN ဖြင့် အသုံးပြုခွင့်မရှိဘဲ Admin PIN လိုအပ်ပါမည်'
+                      : 'Functions switched OFF are restricted for User PIN sessions and require Admin PIN'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleApplyLimitPreset(DEFAULT_USER_LIMITS)}
+                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                  >
+                    {lang === 'mm' ? 'POS တစ်ခုတည်းသာ ခွင့်ပြုမည်' : 'POS Only (Strict)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleApplyLimitPreset(ADMIN_FULL_LIMITS)}
+                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                  >
+                    {lang === 'mm' ? 'အားလုံး ဖွင့်ပေးမည်' : 'Allow All'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {USER_LIMIT_ITEMS.map((item) => {
+                  const allowed = effectiveUserLimits[item.key];
+                  return (
+                    <div
+                      key={item.key}
+                      className={`rounded-xl border p-3 flex items-center justify-between gap-3 transition-colors ${
+                        allowed
+                          ? 'border-[var(--accent-soft-border)] bg-[var(--accent-soft)]/50'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {lang === 'mm' ? item.labelMm : item.labelEn}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                          {lang === 'mm' ? item.descMm : item.descEn}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={allowed}
+                        onClick={() => void handleToggleUserLimit(item.key, !allowed)}
+                        className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                          allowed
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {allowed
+                          ? lang === 'mm'
+                            ? 'ခွင့်ပြု (ON)'
+                            : 'Allowed'
+                          : lang === 'mm'
+                          ? 'ကန့်သတ် (OFF)'
+                          : 'Limited'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Admin PIN & Staff User PIN Forms */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-subtle)]">
+              {/* Set / Change Admin PIN */}
+              <form
+                onSubmit={handleSaveAdminPin}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" />
+                    {hasAdminPin
+                      ? lang === 'mm'
+                        ? 'Admin PIN ပြောင်းလဲရန်'
+                        : 'Change Admin PIN'
+                      : lang === 'mm'
+                      ? 'Admin PIN အသစ်သတ်မှတ်ရန်'
+                      : 'Set Admin PIN'}
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                      hasAdminPin
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {hasAdminPin
+                      ? lang === 'mm'
+                        ? 'သတ်မှတ်ပြီး'
+                        : 'Configured'
+                      : lang === 'mm'
+                      ? 'မသတ်မှတ်ရသေး'
+                      : 'Not Set'}
+                  </span>
+                </div>
+
+                {hasAdminPin && (
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={currentAdminPinInput}
+                    onChange={(e) => setCurrentAdminPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder={lang === 'mm' ? 'လက်ရှိ Admin PIN' : 'Current Admin PIN'}
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-2 text-xs font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                    required
+                  />
+                )}
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={newAdminPinInput}
+                  onChange={(e) => setNewAdminPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder={lang === 'mm' ? 'Admin PIN အသစ် (ဂဏန်း ၄-၈ လုံး)' : 'New Admin PIN (4-8 digits)'}
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-2 text-xs font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                  required
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={confirmAdminPinInput}
+                  onChange={(e) => setConfirmAdminPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder={lang === 'mm' ? 'Admin PIN အသစ် ထပ်မံအတည်ပြုပါ' : 'Confirm New Admin PIN'}
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-2 text-xs font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                  required
+                />
+                <button
+                  type="submit"
+                  disabled={savingAdminPin}
+                  className="w-full rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
+                >
+                  {savingAdminPin
+                    ? lang === 'mm'
+                      ? 'သိမ်းဆည်းနေသည်...'
+                      : 'Saving...'
+                    : lang === 'mm'
+                    ? 'Admin PIN သိမ်းဆည်းမည်'
+                    : 'Save Admin PIN'}
+                </button>
+              </form>
+
+              {/* Set / Change / Clear Staff User PIN */}
+              <form
+                onSubmit={handleSaveUserPin}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <UserCheck className="w-4 h-4 text-[var(--text-secondary)]" />
+                    {lang === 'mm' ? 'User / ဝန်ထမ်း PIN သတ်မှတ်ရန်' : 'Staff User PIN'}
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                      settings.userPinHash
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {settings.userPinHash
+                      ? lang === 'mm'
+                        ? 'သတ်မှတ်ပြီး'
+                        : 'Active'
+                      : lang === 'mm'
+                      ? 'မသတ်မှတ်ရသေး'
+                      : 'Not Set'}
+                  </span>
+                </div>
+
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={newUserPinInput}
+                  onChange={(e) => setNewUserPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder={lang === 'mm' ? 'User PIN အသစ် (ဂဏန်း ၄-၈ လုံး)' : 'New User PIN (4-8 digits)'}
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-2 text-xs font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                  required
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={confirmUserPinInput}
+                  onChange={(e) => setConfirmUserPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder={lang === 'mm' ? 'User PIN ထပ်မံအတည်ပြုပါ' : 'Confirm User PIN'}
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-2 text-xs font-mono-num focus:border-[var(--accent-primary)] focus:outline-none"
+                  required
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingUserPin}
+                    className="flex-1 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 dark:hover:bg-slate-600 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingUserPin
+                      ? lang === 'mm'
+                        ? 'သိမ်းဆည်းနေသည်...'
+                        : 'Saving...'
+                      : lang === 'mm'
+                      ? 'User PIN သိမ်းဆည်းမည်'
+                      : 'Save User PIN'}
+                  </button>
+                  {settings.userPinHash && (
+                    <button
+                      type="button"
+                      disabled={savingUserPin}
+                      onClick={() => void handleClearUserPin()}
+                      className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                    >
+                      {lang === 'mm' ? 'ဖျက်မည်' : 'Remove'}
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Store Branches Management Panel + Single/Multi-Branch Toggle */}
+      {canManageBranches && (
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
           <div className="flex items-center gap-2">
@@ -413,6 +1033,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Appearance & Theme Mode Panel */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

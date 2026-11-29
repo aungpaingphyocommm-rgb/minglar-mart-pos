@@ -6,6 +6,7 @@
 3. **Terminal State Locking on Sales**: Once a `Sale` reaches `status == 'voided'`, non-admin clients cannot modify it further. Partial reversals may only update `status`, `reversedItems`, `reversalReason`, `reversedAt`, `synced`, `updatedAt`, and `serverUpdatedAt`.
 4. **Immutable Audit Ledger (`movements`)**: Stock movements cannot be modified after creation except one-time startup migration backfilling missing `shopId`/`branchId`.
 5. **Temporal Integrity**: `serverCreatedAt` must equal `request.time` on create and remain immutable on update when present; `serverUpdatedAt` must equal `request.time` on create and update.
+6. **PIN Access Control Integrity (`settings`)**: Optional PIN fields on `settings` (`pinEnabled`, `pinSalt`, `adminPinHash`, `userPinHash`, `userLimits`) store only salted PBKDF2-SHA256 hex digests (never plaintext PINs) and a bounded map of 8 boolean function-limit flags (`<= 12` keys).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return `PERMISSION_DENIED`)
 1. **Unauthenticated Read/List on `/products`**: `{ auth: null, op: "list", path: "/products" }` -> Denied.
@@ -20,3 +21,4 @@
 10. **Immutable `shopId` / `serverCreatedAt` Tampering on Update**: `{ auth: { uid: "u1" }, op: "update", path: "/products/p1", data: { shopId: "other", serverUpdatedAt: request.time } }` -> Denied by `affectedKeys().hasOnly(...)` & immutability check.
 11. **Missing Required Fields on Create**: `{ auth: { uid: "u1" }, op: "create", path: "/sales/s1", data: { id: "s1", shopId: "mingalar-mart-pos-main" } }` -> Denied by `data.keys().hasAll(...)`.
 12. **Client-Forged Server Timestamp**: `{ auth: { uid: "u1" }, op: "create", path: "/products/p1", data: { ...validProduct, serverCreatedAt: "2020-01-01T00:00:00Z" } }` -> Denied by `incoming().serverCreatedAt == request.time`.
+13. **Oversized `userLimits` Map or Plaintext PIN Injection on Settings**: `{ auth: { uid: "u1" }, op: "update", path: "/settings/default", data: { adminPin: "1234", userLimits: { ...20 keys } } }` -> Denied by `hasOnly(...)` and `userLimits.size() <= 12`.

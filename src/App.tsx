@@ -37,11 +37,13 @@ import {
   SEED_SALES,
 } from './data/seedData';
 import {
+  SaleStockChange,
   commitSaleTransactionToFirestore,
   dedupFirestoreCollections,
   deleteBranchFromFirestore,
   deleteIdsFromFirestore,
   deleteProductFromFirestore,
+  ensureSettingsDocExists,
   pushSnapshotToFirestore,
   reconcileAndSyncFirestore,
   resetKnownFirestoreIds,
@@ -127,6 +129,7 @@ export default function App() {
   });
 
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
+  const [lastSaleStockMsg, setLastSaleStockMsg] = useState<string | null>(null);
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -264,6 +267,15 @@ export default function App() {
     } catch {
       // Keep raw message
     }
+    const lowerMsg = msg.toLowerCase();
+    if (
+      (lowerMsg.includes('no document to update') || lowerMsg.includes('not-found')) &&
+      lowerMsg.includes('settings')
+    ) {
+      const fallbackShopId = resolveShopId(latestSnapshotRef.current.settings.shopId);
+      void ensureSettingsDocExists(fallbackShopId, latestSnapshotRef.current.settings);
+      return;
+    }
     if (isFirestoreCacheError(msg)) {
       void recoverFromFirestoreCacheError(msg).then((recovering) => {
         if (recovering) {
@@ -375,7 +387,7 @@ export default function App() {
           void replaceLocalStore('movements', sorted);
         }
       },
-      onSettings: (remoteSettings) => {
+      onSettings: (remoteSettings, meta) => {
         if (remoteSettings) {
           setSettings((prev) => {
             const merged: StoreSettings = {
@@ -390,6 +402,8 @@ export default function App() {
             return merged;
           });
           setLang(remoteSettings.defaultLanguage);
+        } else if (meta && !meta.fromCache) {
+          void ensureSettingsDocExists(activeShopId, latestSnapshotRef.current.settings);
         }
       },
       onInitialEmptyCloud: () => {
@@ -536,43 +550,112 @@ export default function App() {
     }
   };
 
+  const formatSaleStockMessage = useCallback(
+    (changes: SaleStockChange[]): string => {
+      if (changes.length === 0) {
+        return 'Sale အောင်မြင်ပါသည်';
+      }
+      if (changes.length === 1) {
+        const c = changes[0];
+        return `Sale အောင်မြင်ပါသည်, လက်ကျန်: ${c.prevStock} -> ${c.nextStock}`;
+      }
+      const summary = changes
+        .map((c) => `${lang === 'mm' ? c.nameMm : c.nameEn}: ${c.prevStock} -> ${c.nextStock}`)
+        .join(', ');
+      return `Sale အောင်မြင်ပါသည်, လက်ကျန်: ${summary}`;
+    },
+    [lang]
+  );
+
   const handleCompleteSale = async (params: {
     cart: CartItem[];
     discount: number;
     paymentMethod: PaymentMethod;
     amountPaid: number;
-  }) => {
+  }): Promise<SaleStockChange[]> => {
+    const prevProductsById = new Map(products.map((p) => [p.id, p]));
     const createdSale = await completeSale({
       ...params,
       branch: { ...activeBranch, shopId: activeShopId },
       existingSalesCount: sales.length,
       isOffline,
     });
-    const snap = await reloadSnapshot();
-    setReceiptSale(createdSale);
-    if (isCloudSignedIn) {
-      const saleMovements = snap.movements.filter((m) => m.reason === createdSale.invoiceNo);
-      if (!isOffline) {
-        void commitSaleTransactionToFirestore({
+
+    if (isCloudSignedIn && !isOffline) {
+      const localSnap = await initAndLoadSnapshot();
+      const saleMovements = localSnap.movements.filter(
+        (m) => m.reason === createdSale.invoiceNo
+      );
+      try {
+        const txRes = await commitSaleTransactionToFirestore({
           shopId: activeShopId,
           branchId: activeBranch.id,
           sale: createdSale,
           movements: saleMovements,
-          productsSnapshot: snap.products,
+          productsSnapshot: products,
+          settingsSnapshot: settings,
           onError: handleFirestoreSyncError,
-        }).catch(() => {
-          // Fallback to regular queued sync if transaction fails due to transient connectivity loss
-          syncSaleToFirestore(activeShopId, createdSale, handleFirestoreSyncError);
-          const cartIds = new Set(params.cart.map((c) => c.productId));
-          snap.products
-            .filter((p) => cartIds.has(p.id))
-            .forEach((p) => syncProductToFirestore(activeShopId, p, handleFirestoreSyncError));
-          saleMovements.forEach((m) =>
-            syncMovementToFirestore(activeShopId, m, handleFirestoreSyncError)
-          );
         });
+        // Update sales & movements; products stock is updated immediately from Firestore via onSnapshot
+        setSales(localSnap.sales);
+        setMovements(localSnap.movements);
+        setLastSaleStockMsg(formatSaleStockMessage(txRes.stockChanges));
+        setReceiptSale(createdSale);
+        return txRes.stockChanges;
+      } catch {
+        const snap = await reloadSnapshot();
+        syncSaleToFirestore(activeShopId, createdSale, handleFirestoreSyncError);
+        const cartIds = new Set(params.cart.map((c) => c.productId));
+        snap.products
+          .filter((p) => cartIds.has(p.id))
+          .forEach((p) => syncProductToFirestore(activeShopId, p, handleFirestoreSyncError));
+        saleMovements.forEach((m) =>
+          syncMovementToFirestore(activeShopId, m, handleFirestoreSyncError)
+        );
+        const fallbackChanges: SaleStockChange[] = params.cart.map((c) => {
+          const prevProd = prevProductsById.get(c.productId);
+          const nextProd = snap.products.find((p) => p.id === c.productId);
+          const prevStock =
+            prevProd?.branchStocks?.[activeBranch.id] ?? prevProd?.stock ?? c.maxStock;
+          const nextStock =
+            nextProd?.branchStocks?.[activeBranch.id] ??
+            nextProd?.stock ??
+            Math.max(0, prevStock - c.qty);
+          return {
+            productId: c.productId,
+            nameMm: c.nameMm,
+            nameEn: c.nameEn,
+            prevStock,
+            nextStock,
+          };
+        });
+        setLastSaleStockMsg(formatSaleStockMessage(fallbackChanges));
+        setReceiptSale(createdSale);
+        return fallbackChanges;
       }
     }
+
+    const snap = await reloadSnapshot();
+    const offlineChanges: SaleStockChange[] = params.cart.map((c) => {
+      const prevProd = prevProductsById.get(c.productId);
+      const nextProd = snap.products.find((p) => p.id === c.productId);
+      const prevStock =
+        prevProd?.branchStocks?.[activeBranch.id] ?? prevProd?.stock ?? c.maxStock;
+      const nextStock =
+        nextProd?.branchStocks?.[activeBranch.id] ??
+        nextProd?.stock ??
+        Math.max(0, prevStock - c.qty);
+      return {
+        productId: c.productId,
+        nameMm: c.nameMm,
+        nameEn: c.nameEn,
+        prevStock,
+        nextStock,
+      };
+    });
+    setLastSaleStockMsg(formatSaleStockMessage(offlineChanges));
+    setReceiptSale(createdSale);
+    return offlineChanges;
   };
 
   const handleSaveProduct = async (product: Product, isNew: boolean) => {
@@ -1268,7 +1351,11 @@ export default function App() {
         settings={settings}
         multiBranchEnabled={multiBranchEnabled}
         lang={lang}
-        onClose={() => setReceiptSale(null)}
+        saleStockMessage={lastSaleStockMsg}
+        onClose={() => {
+          setReceiptSale(null);
+          setLastSaleStockMsg(null);
+        }}
         onReverseSale={(sale) => setReversalModalState({ isOpen: true, initialSale: sale })}
       />
 

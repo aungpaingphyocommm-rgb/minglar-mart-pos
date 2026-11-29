@@ -13,7 +13,6 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { SEED_MOVEMENTS, SEED_PRODUCTS, SEED_SALES } from '../data/seedData';
@@ -392,7 +391,7 @@ export function subscribeToStoreCollections(params: {
     movements: StockMovement[],
     meta: { fromCache: boolean; cloudHasData: boolean }
   ) => void;
-  onSettings: (settings: StoreSettings | null) => void;
+  onSettings: (settings: StoreSettings | null, meta?: { fromCache: boolean }) => void;
   onInitialEmptyCloud?: () => void;
   onError: (err: Error) => void;
 }): () => void {
@@ -583,7 +582,7 @@ export function subscribeToStoreCollections(params: {
       if (unsubscribed) return;
       knownIds.settings = new Set(snap.docs.map((d) => d.id));
       if (snap.empty) {
-        onSettings(null);
+        onSettings(null, { fromCache: snap.metadata.fromCache });
       } else {
         cloudHasData = true;
         const rawList = snap.docs.map((d) => ({
@@ -593,7 +592,7 @@ export function subscribeToStoreCollections(params: {
         const list = dedupeAndTrackDocs('settings', rawList);
         const preferred =
           list.find((s) => s.shopId === effectiveShopId) ?? list[0];
-        onSettings(preferred ?? null);
+        onSettings(preferred ?? null, { fromCache: snap.metadata.fromCache });
       }
     },
     (error) => {
@@ -704,9 +703,9 @@ export async function pushSnapshotToFirestoreAsync(
       const docId = resolveFirestoreDocId('branches', effectiveShopId, branch.id);
       const ref = doc(firestore, 'branches', docId);
       if (knownIds.branches.has(docId)) {
-        headerBatch.update(ref, buildBranchUpdatePayload(branch, effectiveShopId));
+        headerBatch.set(ref, buildBranchUpdatePayload(branch, effectiveShopId), { merge: true });
       } else {
-        headerBatch.set(ref, buildBranchCreatePayload(effectiveShopId, branch));
+        headerBatch.set(ref, buildBranchCreatePayload(effectiveShopId, branch), { merge: true });
         knownIds.branches.add(docId);
       }
       headerOps++;
@@ -722,9 +721,13 @@ export async function pushSnapshotToFirestoreAsync(
       updatedAt: new Date().toISOString(),
     };
     if (knownIds.settings.has(settingsDocId)) {
-      headerBatch.update(settingsRef, buildSettingsUpdatePayload(syncedSettings, effectiveShopId));
+      headerBatch.set(settingsRef, buildSettingsUpdatePayload(syncedSettings, effectiveShopId), {
+        merge: true,
+      });
     } else {
-      headerBatch.set(settingsRef, buildSettingsCreatePayload(effectiveShopId, syncedSettings));
+      headerBatch.set(settingsRef, buildSettingsCreatePayload(effectiveShopId, syncedSettings), {
+        merge: true,
+      });
       knownIds.settings.add(settingsDocId);
     }
     headerOps++;
@@ -754,12 +757,16 @@ export async function pushSnapshotToFirestoreAsync(
       const ref = doc(firestore, 'products', docId);
       if (knownIds.products.has(docId)) {
         ops.push((b) =>
-          b.update(ref, buildProductUpdatePayload(normalizedProd, effectiveShopId, prodBranchId))
+          b.set(ref, buildProductUpdatePayload(normalizedProd, effectiveShopId, prodBranchId), {
+            merge: true,
+          })
         );
       } else {
         knownIds.products.add(docId);
         ops.push((b) =>
-          b.set(ref, buildProductCreatePayload(effectiveShopId, normalizedProd, prodBranchId))
+          b.set(ref, buildProductCreatePayload(effectiveShopId, normalizedProd, prodBranchId), {
+            merge: true,
+          })
         );
       }
     }
@@ -778,11 +785,13 @@ export async function pushSnapshotToFirestoreAsync(
       if (!knownIds.sales.has(docId)) {
         knownIds.sales.add(docId);
         ops.push((b) =>
-          b.set(ref, buildSaleCreatePayload(effectiveShopId, normalizedSale, saleBranchId))
+          b.set(ref, buildSaleCreatePayload(effectiveShopId, normalizedSale, saleBranchId), {
+            merge: true,
+          })
         );
       } else if (normalizedSale.status !== 'voided') {
         ops.push((b) =>
-          b.update(
+          b.set(
             ref,
             stripUndefined({
               shopId: effectiveShopId,
@@ -798,7 +807,8 @@ export async function pushSnapshotToFirestoreAsync(
               synced: true,
               updatedAt: clampStr(normalizedSale.updatedAt, 64),
               serverUpdatedAt: serverTimestamp(),
-            })
+            }),
+            { merge: true }
           )
         );
       }
@@ -869,45 +879,63 @@ async function upsertDocResilient(params: {
   onError?: (err: Error) => void;
 }): Promise<void> {
   const { ref, knownSet, docId, createPayload, updatePayload, path, onError } = params;
-  if (knownSet.has(docId)) {
-    try {
-      await updateDoc(ref, updatePayload);
-      return;
-    } catch (err) {
-      if (isNotFoundFirestoreError(err)) {
-        knownSet.delete(docId);
-        try {
-          await setDoc(ref, createPayload);
-          knownSet.add(docId);
-          return;
-        } catch (retryErr) {
-          reportWriteError(retryErr, OperationType.CREATE, path, onError);
-          return;
-        }
-      }
-      reportWriteError(err, OperationType.UPDATE, path, onError);
-      return;
-    }
-  }
-
   try {
-    await setDoc(ref, createPayload);
-    knownSet.add(docId);
-  } catch (err) {
-    if (isPermissionDeniedError(err)) {
+    if (knownSet.has(docId)) {
       try {
-        const existingSnap = await getDoc(ref);
-        if (existingSnap.exists()) {
-          knownSet.add(docId);
-          await updateDoc(ref, updatePayload);
-          return;
-        }
-      } catch (retryErr) {
-        reportWriteError(retryErr, OperationType.UPDATE, path, onError);
+        await setDoc(ref, updatePayload, { merge: true });
         return;
+      } catch (err) {
+        if (isPermissionDeniedError(err) || isNotFoundFirestoreError(err)) {
+          const snap = await getDoc(ref).catch(() => null);
+          if (!snap || !snap.exists()) {
+            knownSet.delete(docId);
+            await setDoc(ref, createPayload, { merge: true });
+            knownSet.add(docId);
+            return;
+          }
+        }
+        throw err;
       }
     }
-    reportWriteError(err, OperationType.CREATE, path, onError);
+
+    const existingSnap = await getDoc(ref).catch(() => null);
+    if (existingSnap && existingSnap.exists()) {
+      knownSet.add(docId);
+      await setDoc(ref, updatePayload, { merge: true });
+    } else {
+      await setDoc(ref, createPayload, { merge: true });
+      knownSet.add(docId);
+    }
+  } catch (err) {
+    reportWriteError(err, OperationType.WRITE, path, onError);
+  }
+}
+
+export async function ensureSettingsDocExists(
+  shopId: string,
+  settings: StoreSettings
+): Promise<void> {
+  if (!db) return;
+  const effectiveShopId = shopId || DEFAULT_SHOP_ID;
+  const settingsDocId = toFirestoreDocId(effectiveShopId, settings.id || 'default');
+  const ref = doc(db, 'settings', settingsDocId);
+  try {
+    const snap = await getDoc(ref).catch(() => null);
+    if (!snap || !snap.exists()) {
+      await setDoc(
+        ref,
+        buildSettingsCreatePayload(effectiveShopId, {
+          ...settings,
+          id: 'default',
+          shopId: effectiveShopId,
+          updatedAt: settings.updatedAt || new Date().toISOString(),
+        }),
+        { merge: true }
+      );
+      knownIds.settings.add(settingsDocId);
+    }
+  } catch {
+    // Silently ignore if offline; settings will be created on next online sync or sale
   }
 }
 
@@ -1088,14 +1116,16 @@ export async function dedupFirestoreCollections(
               writeOps.push((b) =>
                 b.set(
                   canonicalRef,
-                  buildProductCreatePayload(effectiveShopId, normalizedProd, winnerBranchId)
+                  buildProductCreatePayload(effectiveShopId, normalizedProd, winnerBranchId),
+                  { merge: true }
                 )
               );
             } else {
               writeOps.push((b) =>
-                b.update(
+                b.set(
                   canonicalRef,
-                  buildProductUpdatePayload(normalizedProd, effectiveShopId, winnerBranchId)
+                  buildProductUpdatePayload(normalizedProd, effectiveShopId, winnerBranchId),
+                  { merge: true }
                 )
               );
             }
@@ -1110,11 +1140,15 @@ export async function dedupFirestoreCollections(
             if (!canonicalEntry) {
               knownIds.branches.add(canonicalId);
               writeOps.push((b) =>
-                b.set(canonicalRef, buildBranchCreatePayload(effectiveShopId, normalizedBranch))
+                b.set(canonicalRef, buildBranchCreatePayload(effectiveShopId, normalizedBranch), {
+                  merge: true,
+                })
               );
             } else {
               writeOps.push((b) =>
-                b.update(canonicalRef, buildBranchUpdatePayload(normalizedBranch, effectiveShopId))
+                b.set(canonicalRef, buildBranchUpdatePayload(normalizedBranch, effectiveShopId), {
+                  merge: true,
+                })
               );
             }
           } else if (colName === 'sales') {
@@ -1132,12 +1166,15 @@ export async function dedupFirestoreCollections(
               writeOps.push((b) =>
                 b.set(
                   canonicalRef,
-                  buildSaleCreatePayload(effectiveShopId, normalizedSale, winnerBranchId)
+                  buildSaleCreatePayload(effectiveShopId, normalizedSale, winnerBranchId),
+                  { merge: true }
                 )
               );
             } else if (canonicalEntry.raw.status !== 'voided') {
               writeOps.push((b) =>
-                b.update(canonicalRef, buildSaleUpdatePayload(normalizedSale, effectiveShopId))
+                b.set(canonicalRef, buildSaleUpdatePayload(normalizedSale, effectiveShopId), {
+                  merge: true,
+                })
               );
             }
           } else if (colName === 'movements') {
@@ -1155,7 +1192,8 @@ export async function dedupFirestoreCollections(
               writeOps.push((b) =>
                 b.set(
                   canonicalRef,
-                  buildMovementCreatePayload(effectiveShopId, normalizedMov, winnerBranchId)
+                  buildMovementCreatePayload(effectiveShopId, normalizedMov, winnerBranchId),
+                  { merge: true }
                 )
               );
             } else if (
@@ -1163,11 +1201,15 @@ export async function dedupFirestoreCollections(
               !canonicalEntry.raw.shopId.trim()
             ) {
               writeOps.push((b) =>
-                b.update(canonicalRef, {
-                  shopId: effectiveShopId,
-                  branchId: winnerBranchId,
-                  updatedAt: normalizedMov.updatedAt || nowIso,
-                })
+                b.set(
+                  canonicalRef,
+                  {
+                    shopId: effectiveShopId,
+                    branchId: winnerBranchId,
+                    updatedAt: normalizedMov.updatedAt || nowIso,
+                  },
+                  { merge: true }
+                )
               );
             }
           } else if (colName === 'settings') {
@@ -1181,13 +1223,16 @@ export async function dedupFirestoreCollections(
             if (!canonicalEntry) {
               knownIds.settings.add(canonicalId);
               writeOps.push((b) =>
-                b.set(canonicalRef, buildSettingsCreatePayload(effectiveShopId, normalizedSettings))
+                b.set(canonicalRef, buildSettingsCreatePayload(effectiveShopId, normalizedSettings), {
+                  merge: true,
+                })
               );
             } else {
               writeOps.push((b) =>
-                b.update(
+                b.set(
                   canonicalRef,
-                  buildSettingsUpdatePayload(normalizedSettings, effectiveShopId)
+                  buildSettingsUpdatePayload(normalizedSettings, effectiveShopId),
+                  { merge: true }
                 )
               );
             }
@@ -1234,17 +1279,40 @@ export async function migrateMissingShopIdInFirestore(
   return res.cleaned;
 }
 
+export interface SaleStockChange {
+  productId: string;
+  nameMm: string;
+  nameEn: string;
+  prevStock: number;
+  nextStock: number;
+}
+
+export interface SaleTransactionResult {
+  stockChanges: SaleStockChange[];
+}
+
 export async function commitSaleTransactionToFirestore(params: {
   shopId: string;
   branchId: string;
   sale: Sale;
   movements: StockMovement[];
   productsSnapshot: Product[];
+  settingsSnapshot: StoreSettings;
   onError?: (err: Error) => void;
-}): Promise<void> {
-  if (!db) return;
+}): Promise<SaleTransactionResult> {
+  if (!db) {
+    return { stockChanges: [] };
+  }
   const firestore = db;
-  const { shopId, branchId, sale, movements, productsSnapshot, onError } = params;
+  const {
+    shopId,
+    branchId,
+    sale,
+    movements,
+    productsSnapshot,
+    settingsSnapshot,
+    onError,
+  } = params;
   const effectiveShopId = shopId || DEFAULT_SHOP_ID;
 
   const qtyByProductId = new Map<string, number>();
@@ -1255,12 +1323,35 @@ export async function commitSaleTransactionToFirestore(params: {
   const nowIso = sale.updatedAt || sale.createdAt || new Date().toISOString();
 
   try {
-    await runTransaction(firestore, async (transaction) => {
+    const stockChanges = await runTransaction(firestore, async (transaction) => {
       // All reads must happen before any writes inside a Firestore transaction
       const prodRefs = productIds.map((pid) =>
         doc(firestore, 'products', toFirestoreDocId(effectiveShopId, pid))
       );
-      const prodSnaps = await Promise.all(prodRefs.map((ref) => transaction.get(ref)));
+      const settingsDocId = toFirestoreDocId(effectiveShopId, settingsSnapshot.id || 'default');
+      const settingsRef = doc(firestore, 'settings', settingsDocId);
+
+      const [prodSnaps, settingsSnap] = await Promise.all([
+        Promise.all(prodRefs.map((ref) => transaction.get(ref))),
+        transaction.get(settingsRef),
+      ]);
+
+      const changes: SaleStockChange[] = [];
+
+      // Silently create settings doc if missing; never block the sale
+      if (!settingsSnap.exists()) {
+        transaction.set(
+          settingsRef,
+          buildSettingsCreatePayload(effectiveShopId, {
+            ...settingsSnapshot,
+            id: 'default',
+            shopId: effectiveShopId,
+            updatedAt: nowIso,
+          }),
+          { merge: true }
+        );
+        knownIds.settings.add(settingsDocId);
+      }
 
       for (let i = 0; i < productIds.length; i++) {
         const pid = productIds[i];
@@ -1268,6 +1359,8 @@ export async function commitSaleTransactionToFirestore(params: {
         const prodSnap = prodSnaps[i];
         const soldQty = qtyByProductId.get(pid) ?? 0;
         const cleanProdDocId = toFirestoreDocId(effectiveShopId, pid);
+        const saleItem = sale.items.find((it) => it.productId === pid);
+        const localProd = productsSnapshot.find((p) => p.id === pid);
 
         if (prodSnap.exists()) {
           const raw = prodSnap.data() as Record<string, unknown>;
@@ -1291,21 +1384,40 @@ export async function commitSaleTransactionToFirestore(params: {
           if (typeof raw.branchId !== 'string' || !raw.branchId.trim()) {
             updateData.branchId = branchId;
           }
-          transaction.update(prodRef, updateData);
+          transaction.set(prodRef, updateData, { merge: true });
           knownIds.products.add(cleanProdDocId);
-        } else {
-          const localProd = productsSnapshot.find((p) => p.id === pid);
-          if (localProd) {
-            transaction.set(
-              prodRef,
-              buildProductCreatePayload(
-                effectiveShopId,
-                { ...localProd, shopId: effectiveShopId, branchId: localProd.branchId || branchId },
-                branchId
-              )
-            );
-            knownIds.products.add(cleanProdDocId);
-          }
+          changes.push({
+            productId: pid,
+            nameMm: String(raw.nameMm ?? saleItem?.nameMm ?? localProd?.nameMm ?? pid),
+            nameEn: String(raw.nameEn ?? saleItem?.nameEn ?? localProd?.nameEn ?? pid),
+            prevStock,
+            nextStock,
+          });
+        } else if (localProd) {
+          const currentMap = localProd.branchStocks ?? { [branchId]: localProd.stock };
+          const prevStock = Math.max(0, Number(currentMap[branchId] ?? localProd.stock ?? 0));
+          const nextStock = Math.max(0, prevStock - soldQty);
+          const nextProd: Product = {
+            ...localProd,
+            shopId: effectiveShopId,
+            branchId: localProd.branchId || branchId,
+            stock: nextStock,
+            branchStocks: { ...currentMap, [branchId]: nextStock },
+            updatedAt: nowIso,
+          };
+          transaction.set(
+            prodRef,
+            buildProductCreatePayload(effectiveShopId, nextProd, branchId),
+            { merge: true }
+          );
+          knownIds.products.add(cleanProdDocId);
+          changes.push({
+            productId: pid,
+            nameMm: localProd.nameMm,
+            nameEn: localProd.nameEn,
+            prevStock,
+            nextStock,
+          });
         }
       }
 
@@ -1318,7 +1430,9 @@ export async function commitSaleTransactionToFirestore(params: {
         synced: true,
         updatedAt: nowIso,
       };
-      transaction.set(saleRef, buildSaleCreatePayload(effectiveShopId, normalizedSale, branchId));
+      transaction.set(saleRef, buildSaleCreatePayload(effectiveShopId, normalizedSale, branchId), {
+        merge: true,
+      });
       knownIds.sales.add(saleDocId);
 
       for (const mov of movements) {
@@ -1330,11 +1444,16 @@ export async function commitSaleTransactionToFirestore(params: {
             effectiveShopId,
             { ...mov, shopId: effectiveShopId, branchId: mov.branchId || branchId, synced: true },
             branchId
-          )
+          ),
+          { merge: true }
         );
         knownIds.movements.add(movDocId);
       }
+
+      return changes;
     });
+
+    return { stockChanges };
   } catch (err) {
     reportWriteError(err, OperationType.WRITE, `sales/${sale.id}`, onError);
     throw err;
@@ -1427,13 +1546,17 @@ export async function reconcileAndSyncFirestore(params: {
 
       if (!remote) {
         if (bRes.docs.length === 0 || !normalizedBranch.isMain) {
-          headerBatch.set(ref, buildBranchCreatePayload(effectiveShopId, normalizedBranch));
+          headerBatch.set(ref, buildBranchCreatePayload(effectiveShopId, normalizedBranch), {
+            merge: true,
+          });
           knownIds.branches.add(docId);
           mergedBranches.set(normalizedBranch.id, normalizedBranch);
           headerOps++;
         }
       } else if ((normalizedBranch.updatedAt ?? '') > (remote.updatedAt ?? '')) {
-        headerBatch.update(ref, buildBranchUpdatePayload(normalizedBranch, effectiveShopId));
+        headerBatch.set(ref, buildBranchUpdatePayload(normalizedBranch, effectiveShopId), {
+          merge: true,
+        });
         mergedBranches.set(normalizedBranch.id, normalizedBranch);
         headerOps++;
       }
@@ -1451,12 +1574,16 @@ export async function reconcileAndSyncFirestore(params: {
       updatedAt: syncedAtIso,
     };
 
-    if (!remoteSettings) {
-      headerBatch.set(settingsRef, buildSettingsCreatePayload(effectiveShopId, baseSettings));
+    if (!remoteSettings || !knownIds.settings.has(settingsDocId)) {
+      headerBatch.set(settingsRef, buildSettingsCreatePayload(effectiveShopId, baseSettings), {
+        merge: true,
+      });
       knownIds.settings.add(settingsDocId);
       headerOps++;
     } else if ((localSnapshot.settings.updatedAt ?? '') >= (remoteSettings.updatedAt ?? '')) {
-      headerBatch.update(settingsRef, buildSettingsUpdatePayload(baseSettings, effectiveShopId));
+      headerBatch.set(settingsRef, buildSettingsUpdatePayload(baseSettings, effectiveShopId), {
+        merge: true,
+      });
       headerOps++;
     }
 
@@ -1486,13 +1613,17 @@ export async function reconcileAndSyncFirestore(params: {
         if (!cloudHasProducts || !isUneditedSeed) {
           knownIds.products.add(docId);
           ops.push((b) =>
-            b.set(ref, buildProductCreatePayload(effectiveShopId, normalizedProd, prodBranchId))
+            b.set(ref, buildProductCreatePayload(effectiveShopId, normalizedProd, prodBranchId), {
+              merge: true,
+            })
           );
           mergedProducts.set(normalizedProd.id, normalizedProd);
         }
       } else if ((normalizedProd.updatedAt ?? '') > (remote.updatedAt ?? '')) {
         ops.push((b) =>
-          b.update(ref, buildProductUpdatePayload(normalizedProd, effectiveShopId, prodBranchId))
+          b.set(ref, buildProductUpdatePayload(normalizedProd, effectiveShopId, prodBranchId), {
+            merge: true,
+          })
         );
         mergedProducts.set(normalizedProd.id, normalizedProd);
       }
@@ -1517,7 +1648,9 @@ export async function reconcileAndSyncFirestore(params: {
         if (!cloudHasSales || !SEED_SALE_ID_SET.has(normalizedSale.id) || !sale.synced) {
           knownIds.sales.add(docId);
           ops.push((b) =>
-            b.set(ref, buildSaleCreatePayload(effectiveShopId, normalizedSale, saleBranchId))
+            b.set(ref, buildSaleCreatePayload(effectiveShopId, normalizedSale, saleBranchId), {
+              merge: true,
+            })
           );
           mergedSales.set(normalizedSale.id, normalizedSale);
         }
@@ -1525,7 +1658,9 @@ export async function reconcileAndSyncFirestore(params: {
         remote.status !== 'voided' &&
         (normalizedSale.updatedAt ?? '') > (remote.updatedAt ?? remote.createdAt ?? '')
       ) {
-        ops.push((b) => b.update(ref, buildSaleUpdatePayload(normalizedSale, effectiveShopId)));
+        ops.push((b) =>
+          b.set(ref, buildSaleUpdatePayload(normalizedSale, effectiveShopId), { merge: true })
+        );
         mergedSales.set(normalizedSale.id, normalizedSale);
       }
     }

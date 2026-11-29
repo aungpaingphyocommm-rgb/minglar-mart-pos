@@ -11,6 +11,7 @@ import {
   ScanBarcode,
   RotateCcw,
 } from 'lucide-react';
+import { SaleStockChange } from '../db/firestoreSync';
 import { CATEGORY_LABELS, PAYMENT_LABELS, UI_TEXT, t } from '../i18n/translations';
 import { CartItem, Language, PaymentMethod, Product, ProductCategory } from '../types/pos';
 import { formatMMK, playBeep } from '../utils/formatters';
@@ -24,7 +25,7 @@ interface PosViewProps {
     discount: number;
     paymentMethod: PaymentMethod;
     amountPaid: number;
-  }) => Promise<void>;
+  }) => Promise<SaleStockChange[] | void>;
   onOpenReversal?: () => void;
 }
 
@@ -56,12 +57,17 @@ export const PosView: React.FC<PosViewProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (msg: string, kind: 'ok' | 'err' = 'ok') => {
+  const showToast = (msg: string, kind: 'ok' | 'err' = 'ok', durationMs = 2200) => {
     setToast({ msg, kind });
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
       setToast((prev) => (prev?.msg === msg ? null : prev));
-    }, 2200);
+      toastTimerRef.current = null;
+    }, durationMs);
   };
 
   const addProductToCart = (product: Product): boolean => {
@@ -228,13 +234,27 @@ export const PosView: React.FC<PosViewProps> = ({
 
     setSubmitting(true);
     try {
-      await onCompleteSale({
+      const changes = await onCompleteSale({
         cart,
         discount,
         paymentMethod,
         amountPaid: paymentMethod === 'cash' ? cashReceived : total,
       });
       playBeep('success');
+      if (Array.isArray(changes) && changes.length > 0) {
+        const msg =
+          changes.length === 1
+            ? `Sale အောင်မြင်ပါသည်, လက်ကျန်: ${changes[0].prevStock} -> ${changes[0].nextStock}`
+            : `Sale အောင်မြင်ပါသည်, လက်ကျန်: ${changes
+                .map(
+                  (c) =>
+                    `${lang === 'mm' ? c.nameMm : c.nameEn}: ${c.prevStock} -> ${c.nextStock}`
+                )
+                .join(', ')}`;
+        showToast(msg, 'ok', 6000);
+      } else {
+        showToast('Sale အောင်မြင်ပါသည်', 'ok', 4000);
+      }
       setCart([]);
       setDiscountInput('');
       setCashReceivedInput('');

@@ -50,7 +50,11 @@ interface SettingsViewProps {
   onResetDemo: () => Promise<void>;
   firebaseConfigured: boolean;
   firebaseProjectId: string | null;
-  firebaseConfigSource: 'VITE_FIREBASE_CONFIG' | 'VITE_FIREBASE_*' | null;
+  firebaseConfigSource:
+    | 'VITE_FIREBASE_CONFIG'
+    | 'VITE_FIREBASE_*'
+    | 'firebase-applet-config.json'
+    | null;
   firebaseConfigError: string | null;
   shopId: string;
   authUser: { uid: string; isAnonymous: boolean } | null;

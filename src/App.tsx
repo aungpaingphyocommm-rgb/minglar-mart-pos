@@ -61,7 +61,6 @@ import {
   removeBranch,
   removeProduct,
   replaceLocalStore,
-  replaceLocalStoreForBranch,
   resetToSeedData,
   restoreSnapshot,
   reverseSale,
@@ -340,14 +339,9 @@ export default function App() {
           (meta.cloudHasData || remoteProducts.length > 0 || cloudInitialized)
         ) {
           cloudInitialized = true;
-          void replaceLocalStoreForBranch(
-            'products',
-            selectedBranchId,
-            mainBranch.id,
-            remoteProducts
-          ).then((merged) => {
-            setProducts(merged.sort((a, b) => a.nameEn.localeCompare(b.nameEn)));
-          });
+          const sorted = [...remoteProducts].sort((a, b) => a.nameEn.localeCompare(b.nameEn));
+          setProducts(sorted);
+          void replaceLocalStore('products', sorted);
         }
       },
       onSales: (remoteSales, meta) => {
@@ -361,14 +355,9 @@ export default function App() {
           (!meta.fromCache || remoteSales.length > 0 || cloudInitialized) &&
           (meta.cloudHasData || remoteSales.length > 0 || cloudInitialized)
         ) {
-          void replaceLocalStoreForBranch(
-            'sales',
-            selectedBranchId,
-            mainBranch.id,
-            remoteSales
-          ).then((merged) => {
-            setSales(merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-          });
+          const sorted = [...remoteSales].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setSales(sorted);
+          void replaceLocalStore('sales', sorted);
         }
       },
       onMovements: (remoteMovements, meta) => {
@@ -376,14 +365,11 @@ export default function App() {
           (!meta.fromCache || remoteMovements.length > 0 || cloudInitialized) &&
           (meta.cloudHasData || remoteMovements.length > 0 || cloudInitialized)
         ) {
-          void replaceLocalStoreForBranch(
-            'movements',
-            selectedBranchId,
-            mainBranch.id,
-            remoteMovements
-          ).then((merged) => {
-            setMovements(merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-          });
+          const sorted = [...remoteMovements].sort((a, b) =>
+            b.createdAt.localeCompare(a.createdAt)
+          );
+          setMovements(sorted);
+          void replaceLocalStore('movements', sorted);
         }
       },
       onSettings: (remoteSettings) => {
@@ -423,8 +409,6 @@ export default function App() {
     isCloudSignedIn,
     loading,
     activeShopId,
-    selectedBranchId,
-    mainBranch.id,
     handleFirestoreSyncError,
   ]);
 
@@ -453,11 +437,22 @@ export default function App() {
 
   useEffect(() => {
     if (!isOffline && pendingSyncCount > 0) {
-      syncPendingRecords().then(() => {
-        reloadSnapshot();
+      syncPendingRecords().then(async () => {
+        const snap = await reloadSnapshot();
+        if (isCloudSignedIn) {
+          pushSnapshotToFirestore(activeShopId, selectedBranchId, snap, handleFirestoreSyncError);
+        }
       });
     }
-  }, [isOffline, pendingSyncCount, reloadSnapshot]);
+  }, [
+    isOffline,
+    pendingSyncCount,
+    reloadSnapshot,
+    isCloudSignedIn,
+    activeShopId,
+    selectedBranchId,
+    handleFirestoreSyncError,
+  ]);
 
   // cloudUid is derived above auth listener effect
 
@@ -742,29 +737,23 @@ export default function App() {
       setBranches(reconciled.branches);
     }
 
-    const mergedProducts = await replaceLocalStoreForBranch(
-      'products',
-      selectedBranchId,
-      mainBranch.id,
-      reconciled.products
+    const sortedProducts = [...reconciled.products].sort((a, b) =>
+      a.nameEn.localeCompare(b.nameEn)
     );
-    setProducts(mergedProducts.sort((a, b) => a.nameEn.localeCompare(b.nameEn)));
+    await replaceLocalStore('products', sortedProducts);
+    setProducts(sortedProducts);
 
-    const mergedSales = await replaceLocalStoreForBranch(
-      'sales',
-      selectedBranchId,
-      mainBranch.id,
-      reconciled.sales
+    const sortedSales = [...reconciled.sales].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
     );
-    setSales(mergedSales.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    await replaceLocalStore('sales', sortedSales);
+    setSales(sortedSales);
 
-    const mergedMovements = await replaceLocalStoreForBranch(
-      'movements',
-      selectedBranchId,
-      mainBranch.id,
-      reconciled.movements
+    const sortedMovements = [...reconciled.movements].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
     );
-    setMovements(mergedMovements.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    await replaceLocalStore('movements', sortedMovements);
+    setMovements(sortedMovements);
 
     const syncedSettings: StoreSettings = {
       ...snap.settings,
@@ -841,15 +830,9 @@ export default function App() {
   };
 
   const handleClearAllData = async () => {
-    const pIds = products
-      .filter((p) => (p.branchId || mainBranch.id) === selectedBranchId)
-      .map((p) => p.id);
-    const sIds = sales
-      .filter((s) => (s.branchId || mainBranch.id) === selectedBranchId)
-      .map((s) => s.id);
-    const mIds = movements
-      .filter((m) => (m.branchId || mainBranch.id) === selectedBranchId)
-      .map((m) => m.id);
+    const pIds = products.map((p) => p.id);
+    const sIds = sales.map((s) => s.id);
+    const mIds = movements.map((m) => m.id);
     await clearAllStoreData();
     await reloadSnapshot();
     if (isCloudSignedIn) {

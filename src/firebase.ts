@@ -22,6 +22,8 @@ import {
   terminate,
 } from 'firebase/firestore';
 
+import appletFirebaseConfig from '../firebase-applet-config.json';
+
 interface EnvFirebaseConfig extends FirebaseOptions {
   firestoreDatabaseId?: string;
 }
@@ -29,10 +31,6 @@ interface EnvFirebaseConfig extends FirebaseOptions {
 export const DEFAULT_SHOP_ID = 'mingalar-mart-pos-main';
 
 export function resolveShopId(_settingsShopId?: string | null): string {
-  const envShop = sanitizeEnvValue(import.meta.env.VITE_FIREBASE_SHOP_ID);
-  if (envShop && /^[a-zA-Z0-9_-]{1,128}$/.test(envShop)) {
-    return envShop;
-  }
   return DEFAULT_SHOP_ID;
 }
 
@@ -152,7 +150,11 @@ function parseFirebaseConfigJson(rawConfig: string): EnvFirebaseConfig | null {
   }
 }
 
-export type FirebaseConfigSource = 'VITE_FIREBASE_CONFIG' | 'VITE_FIREBASE_*' | null;
+export type FirebaseConfigSource =
+  | 'VITE_FIREBASE_CONFIG'
+  | 'VITE_FIREBASE_*'
+  | 'firebase-applet-config.json'
+  | null;
 
 function loadConfigFromEnv(): {
   config: FirebaseOptions | null;
@@ -185,28 +187,45 @@ function loadConfigFromEnv(): {
     };
   }
 
+  const appletCfg = appletFirebaseConfig as EnvFirebaseConfig | undefined;
+  const hasEnvConfig = Boolean(parsedJson) || Boolean(fallbackApiKey && fallbackProjectId);
+
   const useJsonConfig = Boolean(parsedJson);
-  const apiKey = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.apiKey) ?? fallbackApiKey
-    : fallbackApiKey;
-  const authDomain = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.authDomain) ?? fallbackAuthDomain
-    : fallbackAuthDomain;
-  const projectId = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.projectId) ?? fallbackProjectId
-    : fallbackProjectId;
-  const storageBucket = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.storageBucket) ?? fallbackStorageBucket
-    : fallbackStorageBucket;
-  const messagingSenderId = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.messagingSenderId) ?? fallbackMessagingSenderId
-    : fallbackMessagingSenderId;
-  const appId = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.appId) ?? fallbackAppId
-    : fallbackAppId;
-  const measurementId = useJsonConfig
-    ? sanitizeEnvValue(parsedJson?.measurementId) ?? fallbackMeasurementId
-    : fallbackMeasurementId;
+  const apiKey = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.apiKey) ?? fallbackApiKey
+      : fallbackApiKey
+    : sanitizeEnvValue(appletCfg?.apiKey);
+  const authDomain = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.authDomain) ?? fallbackAuthDomain
+      : fallbackAuthDomain
+    : sanitizeEnvValue(appletCfg?.authDomain);
+  const projectId = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.projectId) ?? fallbackProjectId
+      : fallbackProjectId
+    : sanitizeEnvValue(appletCfg?.projectId);
+  const storageBucket = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.storageBucket) ?? fallbackStorageBucket
+      : fallbackStorageBucket
+    : sanitizeEnvValue(appletCfg?.storageBucket);
+  const messagingSenderId = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.messagingSenderId) ?? fallbackMessagingSenderId
+      : fallbackMessagingSenderId
+    : sanitizeEnvValue(appletCfg?.messagingSenderId);
+  const appId = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.appId) ?? fallbackAppId
+      : fallbackAppId
+    : sanitizeEnvValue(appletCfg?.appId);
+  const measurementId = hasEnvConfig
+    ? useJsonConfig
+      ? sanitizeEnvValue(parsedJson?.measurementId) ?? fallbackMeasurementId
+      : fallbackMeasurementId
+    : sanitizeEnvValue(appletCfg?.measurementId);
 
   if (!isValidApiKeyFormat(apiKey) || !projectId) {
     if (typeof apiKey === 'string' && !/^AIza[0-9A-Za-z_-]{30,}$/.test(apiKey)) {
@@ -223,7 +242,8 @@ function loadConfigFromEnv(): {
   }
 
   const jsonDbId = sanitizeEnvValue(parsedJson?.firestoreDatabaseId);
-  const rawDbId = fallbackDatabaseId ?? jsonDbId;
+  const appletDbId = sanitizeEnvValue(appletCfg?.firestoreDatabaseId);
+  const rawDbId = hasEnvConfig ? fallbackDatabaseId ?? jsonDbId : appletDbId;
   let databaseId: string | undefined;
   if (rawDbId && rawDbId !== '(default)') {
     if (/^[a-zA-Z0-9_-]{1,128}$/.test(rawDbId)) {
@@ -250,7 +270,11 @@ function loadConfigFromEnv(): {
     config: cleanOptions,
     databaseId,
     error: null,
-    source: useJsonConfig ? 'VITE_FIREBASE_CONFIG' : 'VITE_FIREBASE_*',
+    source: !hasEnvConfig
+      ? 'firebase-applet-config.json'
+      : useJsonConfig
+      ? 'VITE_FIREBASE_CONFIG'
+      : 'VITE_FIREBASE_*',
   };
 }
 

@@ -39,7 +39,7 @@ service cloud.firestore {
 
     // Anonymous Auth is used strictly for authentication; shop isolation uses shared shopId
     function isShopAccess(data) {
-      return isSignedIn() && (data.shopId == 'mingalar-mart-pos-main' || isValidId(data.shopId));
+      return isSignedIn() && data.shopId == 'mingalar-mart-pos-main';
     }
 
     function isOptionalString(data, key, maxLen) {
@@ -229,6 +229,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(branchId)
         && isValidBranch(incoming(), branchId)
+        && isShopAccess(incoming())
         && incoming().serverCreatedAt == request.time
         && incoming().serverUpdatedAt == request.time;
       allow update: if isSignedIn()
@@ -258,6 +259,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(productId)
         && isValidProduct(incoming(), productId)
+        && isShopAccess(incoming())
         && incoming().serverCreatedAt == request.time
         && incoming().serverUpdatedAt == request.time;
       allow update: if isSignedIn()
@@ -292,6 +294,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(saleId)
         && isValidSale(incoming(), saleId)
+        && isShopAccess(incoming())
         && incoming().serverCreatedAt == request.time
         && incoming().serverUpdatedAt == request.time;
       allow update: if isSignedIn()
@@ -327,6 +330,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(movementId)
         && isValidMovement(incoming(), movementId)
+        && isShopAccess(incoming())
         && incoming().serverCreatedAt == request.time;
       allow update: if false;
       allow delete: if isValidId(movementId) && (isShopAccess(existing()) || isAdmin());
@@ -339,6 +343,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(settingsId)
         && isValidSettings(incoming(), settingsId)
+        && isShopAccess(incoming())
         && incoming().serverCreatedAt == request.time
         && incoming().serverUpdatedAt == request.time;
       allow update: if isSignedIn()

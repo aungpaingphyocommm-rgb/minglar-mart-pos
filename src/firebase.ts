@@ -92,7 +92,7 @@ function normalizeJsObjectSnippetToJson(input: string): string {
   });
   // Quote standard unquoted Firebase config keys
   text = text.replace(
-    /([{,]\s*)(apiKey|authDomain|projectId|storageBucket|messagingSenderId|appId|measurementId|firestoreDatabaseId)\s*:/g,
+    /([{,]\s*)(apiKey|authDomain|databaseURL|projectId|storageBucket|messagingSenderId|appId|measurementId|firestoreDatabaseId)\s*:/g,
     '$1"$2":'
   );
   // Remove trailing commas before closing brace
@@ -223,8 +223,18 @@ function loadConfigFromEnv(): {
   }
 
   const jsonDbId = sanitizeEnvValue(parsedJson?.firestoreDatabaseId);
-  const resolvedDbId = fallbackDatabaseId ?? jsonDbId;
-  const databaseId = resolvedDbId && resolvedDbId !== '(default)' ? resolvedDbId : undefined;
+  const rawDbId = fallbackDatabaseId ?? jsonDbId;
+  let databaseId: string | undefined;
+  if (rawDbId && rawDbId !== '(default)') {
+    if (/^[a-zA-Z0-9_-]{1,128}$/.test(rawDbId)) {
+      databaseId = rawDbId;
+    } else {
+      console.warn(
+        `Ignoring invalid Firestore databaseId "${rawDbId}" (looks like a URL or contains invalid path characters). Using Firestore "(default)" database instead.`
+      );
+      databaseId = undefined;
+    }
+  }
 
   const cleanOptions: FirebaseOptions = {
     apiKey,

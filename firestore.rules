@@ -37,7 +37,7 @@ service cloud.firestore {
       );
     }
 
-    // Anonymous Auth is used strictly for authentication; shop isolation uses shared shopId
+    // Anonymous Auth is used strictly for authentication; never filter reads/writes by ownerId
     function isShopAccess(data) {
       return isSignedIn() && data.shopId == 'mingalar-mart-pos-main';
     }
@@ -52,15 +52,16 @@ service cloud.firestore {
       && data.keys().hasAll([
         'id', 'shopId', 'code', 'nameMm', 'nameEn',
         'phone', 'addressMm', 'addressEn', 'isMain',
-        'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+        'createdAt', 'updatedAt', 'serverUpdatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'shopId', 'code', 'nameMm', 'nameEn',
+        'id', 'shopId', 'ownerId', 'code', 'nameMm', 'nameEn',
         'phone', 'addressMm', 'addressEn', 'isMain',
         'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
       ])
       && isValidId(data.id)
       && isValidId(data.shopId)
+      && isOptionalString(data, 'ownerId', 128)
       && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
       && data.nameMm is string && data.nameMm.size() >= 1 && data.nameMm.size() <= 120
       && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120
@@ -70,7 +71,7 @@ service cloud.firestore {
       && data.isMain is bool
       && data.createdAt is string && data.createdAt.size() <= 64
       && data.updatedAt is string && data.updatedAt.size() <= 64
-      && data.serverCreatedAt is timestamp
+      && (!('serverCreatedAt' in data) || data.serverCreatedAt is timestamp)
       && data.serverUpdatedAt is timestamp;
     }
 
@@ -79,15 +80,16 @@ service cloud.firestore {
       && data.keys().hasAll([
         'id', 'shopId', 'branchId', 'sku', 'nameMm', 'nameEn', 'category',
         'costPrice', 'sellPrice', 'stock', 'minStock',
-        'unitMm', 'unitEn', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+        'unitMm', 'unitEn', 'updatedAt', 'serverUpdatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'shopId', 'branchId', 'sku', 'nameMm', 'nameEn', 'category',
+        'id', 'shopId', 'ownerId', 'branchId', 'sku', 'nameMm', 'nameEn', 'category',
         'costPrice', 'sellPrice', 'stock', 'branchStocks', 'minStock',
         'unitMm', 'unitEn', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
       ])
       && isValidId(data.id)
       && isValidId(data.shopId)
+      && isOptionalString(data, 'ownerId', 128)
       && isValidId(data.branchId)
       && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64
       && data.nameMm is string && data.nameMm.size() >= 1 && data.nameMm.size() <= 160
@@ -101,7 +103,7 @@ service cloud.firestore {
       && data.unitMm is string && data.unitMm.size() >= 1 && data.unitMm.size() <= 32
       && data.unitEn is string && data.unitEn.size() >= 1 && data.unitEn.size() <= 32
       && data.updatedAt is string && data.updatedAt.size() <= 64
-      && data.serverCreatedAt is timestamp
+      && (!('serverCreatedAt' in data) || data.serverCreatedAt is timestamp)
       && data.serverUpdatedAt is timestamp;
     }
 
@@ -111,10 +113,10 @@ service cloud.firestore {
         'id', 'shopId', 'invoiceNo', 'branchId', 'items',
         'subtotal', 'discount', 'total', 'profit',
         'paymentMethod', 'amountPaid', 'changeGiven',
-        'status', 'synced', 'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+        'status', 'synced', 'createdAt', 'updatedAt', 'serverUpdatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'shopId', 'invoiceNo', 'branchId', 'branchNameMm', 'branchNameEn',
+        'id', 'shopId', 'ownerId', 'invoiceNo', 'branchId', 'branchNameMm', 'branchNameEn',
         'items', 'subtotal', 'discount', 'total', 'profit',
         'paymentMethod', 'amountPaid', 'changeGiven',
         'status', 'synced', 'note', 'reversalReason', 'reversedAt',
@@ -123,6 +125,7 @@ service cloud.firestore {
       ])
       && isValidId(data.id)
       && isValidId(data.shopId)
+      && isOptionalString(data, 'ownerId', 128)
       && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 64
       && isValidId(data.branchId)
       && isOptionalString(data, 'branchNameMm', 120)
@@ -147,7 +150,7 @@ service cloud.firestore {
       && isOptionalString(data, 'reversalOfInvoiceNo', 64)
       && data.createdAt is string && data.createdAt.size() <= 64
       && data.updatedAt is string && data.updatedAt.size() <= 64
-      && data.serverCreatedAt is timestamp
+      && (!('serverCreatedAt' in data) || data.serverCreatedAt is timestamp)
       && data.serverUpdatedAt is timestamp;
     }
 
@@ -156,16 +159,17 @@ service cloud.firestore {
       && data.keys().hasAll([
         'id', 'shopId', 'productId', 'sku', 'productNameMm', 'productNameEn', 'branchId',
         'type', 'delta', 'previousStock', 'newStock', 'reason', 'synced',
-        'createdAt', 'serverCreatedAt'
+        'createdAt'
       ])
       && data.keys().hasOnly([
-        'id', 'shopId', 'productId', 'sku', 'productNameMm', 'productNameEn',
+        'id', 'shopId', 'ownerId', 'productId', 'sku', 'productNameMm', 'productNameEn',
         'branchId', 'branchNameMm', 'branchNameEn',
         'type', 'delta', 'previousStock', 'newStock', 'reason', 'synced',
         'createdAt', 'updatedAt', 'serverCreatedAt'
       ])
       && isValidId(data.id)
       && isValidId(data.shopId)
+      && isOptionalString(data, 'ownerId', 128)
       && isValidId(data.productId)
       && isValidId(data.branchId)
       && data.sku is string && data.sku.size() <= 64
@@ -181,7 +185,7 @@ service cloud.firestore {
       && data.synced is bool
       && data.createdAt is string && data.createdAt.size() <= 64
       && isOptionalString(data, 'updatedAt', 64)
-      && data.serverCreatedAt is timestamp;
+      && (!('serverCreatedAt' in data) || data.serverCreatedAt is timestamp);
     }
 
     function isValidSettings(data, docId) {
@@ -189,16 +193,17 @@ service cloud.firestore {
       && data.keys().hasAll([
         'id', 'shopId', 'storeNameMm', 'storeNameEn', 'phone',
         'addressMm', 'addressEn', 'receiptFooterMm', 'receiptFooterEn',
-        'defaultLanguage', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+        'defaultLanguage', 'updatedAt', 'serverUpdatedAt'
       ])
       && data.keys().hasOnly([
-        'id', 'shopId', 'storeNameMm', 'storeNameEn', 'phone',
+        'id', 'shopId', 'ownerId', 'storeNameMm', 'storeNameEn', 'phone',
         'addressMm', 'addressEn', 'receiptFooterMm', 'receiptFooterEn',
         'defaultLanguage', 'theme', 'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt',
         'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
       ])
       && data.id is string && data.id.size() <= 128
       && isValidId(data.shopId)
+      && isOptionalString(data, 'ownerId', 128)
       && data.storeNameMm is string && data.storeNameMm.size() <= 120
       && data.storeNameEn is string && data.storeNameEn.size() <= 120
       && data.phone is string && data.phone.size() <= 40
@@ -212,7 +217,7 @@ service cloud.firestore {
       && (!('multiBranchEnabled' in data) || data.multiBranchEnabled is bool)
       && (!('lastSyncedAt' in data) || data.lastSyncedAt == null || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64))
       && data.updatedAt is string && data.updatedAt.size() <= 64
-      && data.serverCreatedAt is timestamp
+      && (!('serverCreatedAt' in data) || data.serverCreatedAt is timestamp)
       && data.serverUpdatedAt is timestamp;
     }
 
@@ -222,10 +227,10 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Branches Collection (Shared Shop Real-Time Sync across devices)
+    // Branches Collection (Unfiltered reads by signed-in shop devices; legacy shopId backfill supported)
     match /branches/{branchId} {
-      allow get: if isValidId(branchId) && (isShopAccess(existing()) || isAdmin());
-      allow list: if isShopAccess(existing()) || isBootstrappedAdmin();
+      allow get: if isValidId(branchId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && isValidId(branchId)
         && isValidBranch(incoming(), branchId)
@@ -235,13 +240,19 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(branchId)
         && isValidBranch(incoming(), branchId)
-        && incoming().shopId == existing().shopId
+        && isShopAccess(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
-        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && (!('serverCreatedAt' in existing()) || incoming().serverCreatedAt == existing().serverCreatedAt)
         && incoming().serverUpdatedAt == request.time
         && (
           isAdmin()
+          || (
+            !('shopId' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'shopId', 'code', 'nameMm', 'nameEn', 'phone', 'addressMm', 'addressEn', 'isMain', 'updatedAt', 'serverUpdatedAt'
+            ])
+          )
           || (
             isShopAccess(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -249,13 +260,13 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(branchId) && (isShopAccess(existing()) || isAdmin()) && existing().isMain == false;
+      allow delete: if isValidId(branchId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin()) && existing().isMain == false;
     }
 
-    // Products Collection (Shared Shop + Branch Real-Time Sync)
+    // Products Collection (Unfiltered collection("products") read; shopId + branchId set on save/migration)
     match /products/{productId} {
-      allow get: if isValidId(productId) && (isShopAccess(existing()) || isAdmin());
-      allow list: if isShopAccess(existing()) || isBootstrappedAdmin();
+      allow get: if isValidId(productId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && isValidId(productId)
         && isValidProduct(incoming(), productId)
@@ -265,17 +276,24 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(productId)
         && isValidProduct(incoming(), productId)
-        && incoming().shopId == existing().shopId
-        && incoming().branchId == existing().branchId
+        && isShopAccess(incoming())
+        && (!('branchId' in existing()) || incoming().branchId == existing().branchId)
         && incoming().id == existing().id
-        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && (!('serverCreatedAt' in existing()) || incoming().serverCreatedAt == existing().serverCreatedAt)
         && incoming().serverUpdatedAt == request.time
         && (
           isAdmin()
           || (
+            !('shopId' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'shopId', 'branchId', 'sku', 'nameMm', 'nameEn', 'category', 'costPrice', 'sellPrice',
+              'stock', 'branchStocks', 'minStock', 'unitMm', 'unitEn', 'updatedAt', 'serverUpdatedAt'
+            ])
+          )
+          || (
             isShopAccess(existing()) && (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'sku', 'nameMm', 'nameEn', 'category', 'costPrice', 'sellPrice',
+                'branchId', 'sku', 'nameMm', 'nameEn', 'category', 'costPrice', 'sellPrice',
                 'stock', 'branchStocks', 'minStock', 'unitMm', 'unitEn', 'updatedAt', 'serverUpdatedAt'
               ])
               || incoming().diff(existing()).affectedKeys().hasOnly([
@@ -284,13 +302,13 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(productId) && (isShopAccess(existing()) || isAdmin());
+      allow delete: if isValidId(productId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin());
     }
 
-    // Sales Collection (Shared Shop + Branch Real-Time Sync + Terminal State Locking)
+    // Sales Collection (Unfiltered read; shopId + branchId set on save/migration; terminal state locking)
     match /sales/{saleId} {
-      allow get: if isValidId(saleId) && (isShopAccess(existing()) || isAdmin());
-      allow list: if isShopAccess(existing()) || isBootstrappedAdmin();
+      allow get: if isValidId(saleId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && isValidId(saleId)
         && isValidSale(incoming(), saleId)
@@ -300,15 +318,21 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(saleId)
         && isValidSale(incoming(), saleId)
-        && incoming().shopId == existing().shopId
+        && isShopAccess(incoming())
         && incoming().id == existing().id
-        && incoming().branchId == existing().branchId
+        && (!('branchId' in existing()) || incoming().branchId == existing().branchId)
         && incoming().invoiceNo == existing().invoiceNo
         && incoming().createdAt == existing().createdAt
-        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && (!('serverCreatedAt' in existing()) || incoming().serverCreatedAt == existing().serverCreatedAt)
         && incoming().serverUpdatedAt == request.time
         && (
           isAdmin()
+          || (
+            !('shopId' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'shopId', 'branchId', 'synced', 'updatedAt', 'serverUpdatedAt'
+            ])
+          )
           || (
             isShopAccess(existing())
             && existing().status != 'voided'
@@ -316,30 +340,40 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'status', 'reversedItems', 'reversalReason', 'reversedAt', 'synced', 'updatedAt', 'serverUpdatedAt'
               ])
-              || incoming().diff(existing()).affectedKeys().hasOnly(['synced', 'updatedAt', 'serverUpdatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'branchId', 'synced', 'updatedAt', 'serverUpdatedAt'
+              ])
             )
           )
         );
-      allow delete: if isValidId(saleId) && (isShopAccess(existing()) || isAdmin());
+      allow delete: if isValidId(saleId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin());
     }
 
-    // Stock Movements Collection (Shared Shop + Branch Audit Ledger)
+    // Stock Movements Collection (Unfiltered read; immutable audit ledger except legacy shopId migration)
     match /movements/{movementId} {
-      allow get: if isValidId(movementId) && (isShopAccess(existing()) || isAdmin());
-      allow list: if isShopAccess(existing()) || isBootstrappedAdmin();
+      allow get: if isValidId(movementId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && isValidId(movementId)
         && isValidMovement(incoming(), movementId)
         && isShopAccess(incoming())
         && incoming().serverCreatedAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(movementId) && (isShopAccess(existing()) || isAdmin());
+      allow update: if isSignedIn()
+        && isValidId(movementId)
+        && isValidMovement(incoming(), movementId)
+        && !('shopId' in existing())
+        && isShopAccess(incoming())
+        && incoming().id == existing().id
+        && (!('branchId' in existing()) || incoming().branchId == existing().branchId)
+        && (!('serverCreatedAt' in existing()) || incoming().serverCreatedAt == existing().serverCreatedAt)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['shopId', 'branchId', 'updatedAt']);
+      allow delete: if isValidId(movementId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin());
     }
 
-    // Store Settings Collection (Shared Shop Settings)
+    // Store Settings Collection (Unfiltered read; shared shop settings)
     match /settings/{settingsId} {
-      allow get: if isValidId(settingsId) && (isShopAccess(existing()) || isAdmin());
-      allow list: if isShopAccess(existing()) || isBootstrappedAdmin();
+      allow get: if isValidId(settingsId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && isValidId(settingsId)
         && isValidSettings(incoming(), settingsId)
@@ -349,12 +383,20 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(settingsId)
         && isValidSettings(incoming(), settingsId)
-        && incoming().shopId == existing().shopId
+        && isShopAccess(incoming())
         && incoming().id == existing().id
-        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && (!('serverCreatedAt' in existing()) || incoming().serverCreatedAt == existing().serverCreatedAt)
         && incoming().serverUpdatedAt == request.time
         && (
           isAdmin()
+          || (
+            !('shopId' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'shopId', 'storeNameMm', 'storeNameEn', 'phone', 'addressMm', 'addressEn',
+              'receiptFooterMm', 'receiptFooterEn', 'defaultLanguage', 'theme',
+              'activeBranchId', 'multiBranchEnabled', 'lastSyncedAt', 'updatedAt', 'serverUpdatedAt'
+            ])
+          )
           || (
             isShopAccess(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -364,7 +406,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(settingsId) && (isShopAccess(existing()) || isAdmin());
+      allow delete: if isValidId(settingsId) && isSignedIn() && (!('shopId' in existing()) || isShopAccess(existing()) || isAdmin());
     }
   }
 }

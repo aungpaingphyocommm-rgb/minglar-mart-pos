@@ -66,6 +66,7 @@ interface SettingsViewProps {
     productsCount: number | null;
     error: string | null;
   };
+  showingProductsCount: number;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -99,6 +100,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   shopId,
   authUser,
   firestoreMeta,
+  showingProductsCount,
 }) => {
   const [form, setForm] = useState<StoreSettings>(settings);
   const [statusMsg, setStatusMsg] = useState('');
@@ -579,10 +581,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </>
                 )}
               </p>
-              <p className="mt-1.5 font-mono-num text-xs text-[var(--text-secondary)] bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1.5 inline-block">
-                ShopID: {shopId} | Branch: {activeBranch.code} ({activeBranch.id}) | Products in Firestore:{' '}
-                {firestoreMeta.productsCount === null ? '...' : firestoreMeta.productsCount}
-              </p>
+              <div className="mt-1.5 space-y-1">
+                <p className="font-mono-num text-xs text-[var(--text-secondary)] bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1.5 inline-block">
+                  Firestore Products Total:{' '}
+                  {firestoreMeta.productsCount === null ? '...' : firestoreMeta.productsCount} | Showing:{' '}
+                  {showingProductsCount} | OwnerId Filter: OFF
+                </p>
+                <p className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                  ShopID: {shopId} | Branch: {activeBranch.code} ({activeBranch.id})
+                </p>
+              </div>
               {!firebaseConfigured ? (
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
                   {lang === 'mm'

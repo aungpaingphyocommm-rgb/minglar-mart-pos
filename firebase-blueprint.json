@@ -15,6 +15,11 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Informational creator UID only; never used in queries or filtering."
+        },
         "code": {
           "type": "string",
           "maxLength": 32
@@ -89,6 +94,11 @@
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Informational creator UID only; never used in queries or filtering."
         },
         "branchId": {
           "type": "string",
@@ -188,6 +198,11 @@
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Informational creator UID only; never used in queries or filtering."
         },
         "invoiceNo": {
           "type": "string",
@@ -311,6 +326,11 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Informational creator UID only; never used in queries or filtering."
+        },
         "productId": {
           "type": "string",
           "maxLength": 128
@@ -413,6 +433,11 @@
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Informational creator UID only; never used in queries or filtering."
         },
         "storeNameMm": {
           "type": "string",

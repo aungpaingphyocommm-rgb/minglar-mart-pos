@@ -92,6 +92,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     try {
       const unit = UNIT_PRESETS[unitIndex] ?? UNIT_PRESETS[0];
       const product: Product = {
+        ...(editingProduct ?? {}),
         id: editingProduct ? editingProduct.id : `prod-${Date.now()}`,
         sku: sku.trim(),
         nameMm: nameMm.trim() || nameEn.trim(),

@@ -40,6 +40,7 @@ import {
   deleteBranchFromFirestore,
   deleteIdsFromFirestore,
   deleteProductFromFirestore,
+  migrateMissingShopIdInFirestore,
   pushSnapshotToFirestore,
   reconcileAndSyncFirestore,
   resetKnownFirestoreIds,
@@ -157,6 +158,7 @@ export default function App() {
   });
   latestSnapshotRef.current = { products, sales, movements, branches, settings };
   const wasSimulatedOfflineRef = useRef(false);
+  const didMigrateShopIdRef = useRef(false);
 
   const isOffline = !isBrowserOnline || simulatedOffline;
 
@@ -412,14 +414,34 @@ export default function App() {
     handleFirestoreSyncError,
   ]);
 
-  // Scope products to the selected branch so all devices on same shop + branch see the exact same product count
+  // Run one-time migration on app start to backfill shopId = "mingalar-mart-pos-main" on legacy Firestore docs
+  useEffect(() => {
+    if (!authReady || loading || !isCloudSignedIn || isOffline || didMigrateShopIdRef.current) {
+      return;
+    }
+    didMigrateShopIdRef.current = true;
+    void migrateMissingShopIdInFirestore(mainBranch.id).catch((err) => {
+      handleFirestoreSyncError(err instanceof Error ? err : new Error(String(err)));
+    });
+  }, [authReady, loading, isCloudSignedIn, isOffline, mainBranch.id, handleFirestoreSyncError]);
+
+  // Show product if branchStocks has current branch OR if branchId == current branch (never filter by ownerId)
   const branchProducts = useMemo(
     () =>
       products
-        .filter((p) => (p.branchId || mainBranch.id) === activeBranch.id)
+        .filter(
+          (p) =>
+            (Boolean(p.branchStocks) &&
+              Object.prototype.hasOwnProperty.call(p.branchStocks, activeBranch.id)) ||
+            (p.branchId || mainBranch.id) === activeBranch.id
+        )
         .map((p) => ({
           ...p,
-          stock: p.branchStocks ? p.branchStocks[activeBranch.id] ?? p.stock : p.stock,
+          stock:
+            p.branchStocks &&
+            Object.prototype.hasOwnProperty.call(p.branchStocks, activeBranch.id)
+              ? p.branchStocks[activeBranch.id]
+              : p.stock,
         })),
     [products, activeBranch.id, mainBranch.id]
   );
@@ -1183,6 +1205,7 @@ export default function App() {
                 : null
             }
             firestoreMeta={firestoreMeta}
+            showingProductsCount={branchProducts.length}
           />
         )}
       </main>

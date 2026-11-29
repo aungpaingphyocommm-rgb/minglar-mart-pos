@@ -24,6 +24,7 @@ export type MovementType =
 export interface Branch {
   id: string;
   shopId?: string;
+  ownerId?: string;
   code: string;
   nameMm: string;
   nameEn: string;
@@ -38,6 +39,7 @@ export interface Branch {
 export interface Product {
   id: string;
   shopId?: string;
+  ownerId?: string;
   branchId?: string;
   sku: string;
   nameMm: string;
@@ -82,6 +84,7 @@ export interface SaleItem {
 export interface Sale {
   id: string;
   shopId?: string;
+  ownerId?: string;
   invoiceNo: string;
   branchId?: string;
   branchNameMm?: string;
@@ -108,6 +111,7 @@ export interface Sale {
 export interface StockMovement {
   id: string;
   shopId?: string;
+  ownerId?: string;
   productId: string;
   sku: string;
   productNameMm: string;
@@ -130,6 +134,7 @@ export type ThemeMode = 'light' | 'dark';
 export interface StoreSettings {
   id: 'default';
   shopId?: string;
+  ownerId?: string;
   storeNameMm: string;
   storeNameEn: string;
   phone: string;

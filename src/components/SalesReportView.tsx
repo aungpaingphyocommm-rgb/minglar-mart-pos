@@ -473,7 +473,7 @@ export const SalesReportView: React.FC<SalesReportViewProps> = ({
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               {lang === 'mm'
-                ? '⚠️ လက်ကျန်နည်း / ပြတ်နေသော ပစ္စည်းများ'
+                ? '⚠️ လက်ကျန်နည်း / ကုန်နေသော ပစ္စည်းများ'
                 : '⚠️ Low & Out-of-Stock Dashboard Alerts'}
             </h2>
             {onOpenLowStockModal && (
@@ -523,7 +523,7 @@ export const SalesReportView: React.FC<SalesReportViewProps> = ({
                     <span>
                       {isOut
                         ? lang === 'mm'
-                          ? 'ပစ္စည်း ပြတ်'
+                          ? 'ပစ္စည်းကုန်'
                           : 'Out'
                         : lang === 'mm'
                         ? `လက်ကျန်နည်း: ${item.stock}`

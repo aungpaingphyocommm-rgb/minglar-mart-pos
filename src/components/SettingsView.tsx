@@ -466,7 +466,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h3>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               {lang === 'mm'
-                ? 'လက်ကျန်နည်း/ပြတ် ပစ္စည်းများကို မှိတ်တုတ်အချက်ပြမှုဖြင့် သတိပေးမည် (Reduce Motion ဖွင့်ထားပါက အလိုအလျောက်ငြိမ်နေမည်)'
+                ? 'လက်ကျန်နည်း/ကုန် ပစ္စည်းများကို မှိတ်တုတ်အချက်ပြမှုဖြင့် သတိပေးမည် (Reduce Motion ဖွင့်ထားပါက အလိုအလျောက်ငြိမ်နေမည်)'
                 : 'Blink low and out-of-stock badges gently (automatically respects device Reduce Motion settings)'}
             </p>
             {lowStockBlinkEnabled && lowStockBlinkSnoozed && (

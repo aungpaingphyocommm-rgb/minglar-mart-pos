@@ -1237,7 +1237,7 @@ export default function App() {
                 <span aria-hidden="true">{outOfStockCount > 0 ? '🔴' : '⚠️'}</span>
                 <span>
                   {lang === 'mm'
-                    ? `လက်ကျန်နည်း/ပြတ် ပစ္စည်း ${lowStockCount} မျိုး`
+                    ? `လက်ကျန်နည်း/ကုန် ပစ္စည်း ${lowStockCount} မျိုး`
                     : `${lowStockCount} low/out-of-stock items`}
                 </span>
               </button>

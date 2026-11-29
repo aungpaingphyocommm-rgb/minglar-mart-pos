@@ -351,7 +351,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             <span>
                               {isOut
                                 ? lang === 'mm'
-                                  ? 'ပစ္စည်း ပြတ်'
+                                  ? 'ပစ္စည်းကုန်'
                                   : t(UI_TEXT.pos.outOfStock, lang)
                                 : lang === 'mm'
                                 ? `လက်ကျန်နည်း: ${product.stock}`

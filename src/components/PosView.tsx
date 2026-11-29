@@ -357,7 +357,7 @@ export const PosView: React.FC<PosViewProps> = ({
                 <span aria-hidden="true">{outOfStockAlertCount > 0 ? '🔴' : '⚠️'}</span>
                 <span>
                   {lang === 'mm'
-                    ? `လက်ကျန်နည်း/ပြတ် ${lowStockAlertCount}`
+                    ? `လက်ကျန်နည်း/ကုန် ${lowStockAlertCount}`
                     : `Alerts: ${lowStockAlertCount}`}
                 </span>
               </button>
@@ -532,7 +532,7 @@ export const PosView: React.FC<PosViewProps> = ({
                           }`}
                         >
                           <span aria-hidden="true">🔴</span>
-                          <span>{lang === 'mm' ? 'ပစ္စည်း ပြတ်' : 'Out'}</span>
+                          <span>{lang === 'mm' ? 'ပစ္စည်းကုန်' : 'Out'}</span>
                         </span>
                       ) : (
                         lowStock && (

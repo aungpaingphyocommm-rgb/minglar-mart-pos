@@ -39,13 +39,13 @@ export const LowStockModal: React.FC<LowStockModalProps> = ({
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
               {lang === 'mm'
-                ? '⚠️ လက်ကျန်နည်း / ပြတ်နေသော ပစ္စည်းများ'
+                ? '⚠️ လက်ကျန်နည်း / ကုန်နေသော ပစ္စည်းများ'
                 : '⚠️ Low & Out-of-Stock Items'}
             </h2>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
               {multiBranchEnabled ? `${activeBranch.code} · ` : ''}
               {lang === 'mm'
-                ? `ပစ္စည်းပြတ်: ${outCount} · လက်ကျန်နည်း: ${lowCount}`
+                ? `ပစ္စည်းကုန်: ${outCount} · လက်ကျန်နည်း: ${lowCount}`
                 : `Out of stock: ${outCount} · Low stock: ${lowCount}`}
               {isSnoozed &&
                 (lang === 'mm'
@@ -95,7 +95,7 @@ export const LowStockModal: React.FC<LowStockModalProps> = ({
                         <span>
                           {isOut
                             ? lang === 'mm'
-                              ? 'ပစ္စည်း ပြတ်'
+                              ? 'ပစ္စည်းကုန်'
                               : 'Out of Stock'
                             : lang === 'mm'
                             ? `လက်ကျန်နည်း: ${product.stock}`

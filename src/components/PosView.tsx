@@ -25,6 +25,10 @@ interface PosViewProps {
   storeName?: string;
   activeBranch?: Branch;
   multiBranchEnabled?: boolean;
+  lowStockAlertCount?: number;
+  outOfStockAlertCount?: number;
+  shouldBlinkLowStock?: boolean;
+  onOpenLowStockModal?: () => void;
   lang: Language;
   onCompleteSale: (params: {
     cart: CartItem[];
@@ -52,6 +56,10 @@ export const PosView: React.FC<PosViewProps> = ({
   storeName,
   activeBranch,
   multiBranchEnabled = true,
+  lowStockAlertCount = 0,
+  outOfStockAlertCount = 0,
+  shouldBlinkLowStock = false,
+  onOpenLowStockModal,
   lang,
   onCompleteSale,
   onOpenReversal,
@@ -330,8 +338,30 @@ export const PosView: React.FC<PosViewProps> = ({
             </div>
           </div>
 
-          {/* Right: Cart count + Total + Big Checkout Button */}
+          {/* Right: Low-stock alert + Cart count + Total + Big Checkout Button */}
           <div className="flex items-center gap-2 sm:gap-3 ml-auto flex-wrap justify-end">
+            {lowStockAlertCount > 0 && onOpenLowStockModal && (
+              <button
+                type="button"
+                onClick={onOpenLowStockModal}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap ${
+                  outOfStockAlertCount > 0
+                    ? `border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 ${
+                        shouldBlinkLowStock ? 'low-stock-blink low-stock-blink--out' : ''
+                      }`
+                    : `border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 ${
+                        shouldBlinkLowStock ? 'low-stock-blink' : ''
+                      }`
+                }`}
+              >
+                <span aria-hidden="true">{outOfStockAlertCount > 0 ? '🔴' : '⚠️'}</span>
+                <span>
+                  {lang === 'mm'
+                    ? `လက်ကျန်နည်း/ပြတ် ${lowStockAlertCount}`
+                    : `Alerts: ${lowStockAlertCount}`}
+                </span>
+              </button>
+            )}
             <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-2.5 py-1.5 text-xs">
               <div className="relative shrink-0">
                 <ShoppingCart className="w-4 h-4 text-[var(--accent-text)]" />
@@ -463,7 +493,7 @@ export const PosView: React.FC<PosViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 content-start">
             {filteredProducts.map((product) => {
               const outOfStock = product.stock <= 0;
-              const lowStock = !outOfStock && product.stock <= product.minStock;
+              const lowStock = !outOfStock && (product.stock <= 5 || product.stock <= product.minStock);
               const inCartQty = cart.find((c) => c.productId === product.id)?.qty ?? 0;
               const isPulsing = pulsingProductId === product.id;
 
@@ -473,25 +503,50 @@ export const PosView: React.FC<PosViewProps> = ({
                   type="button"
                   disabled={outOfStock}
                   onClick={() => addProductToCart(product)}
-                  className={`text-left rounded-xl border p-3.5 transition-all duration-100 flex flex-col justify-between min-h-[124px] cursor-pointer active:scale-[0.96] ${
+                  className={`relative text-left rounded-xl border p-3.5 transition-all duration-100 flex flex-col justify-between min-h-[124px] cursor-pointer active:scale-[0.96] ${
                     isPulsing ? 'scale-[0.97] ring-2 ring-[var(--accent-primary)]/40' : ''
                   } ${
                     outOfStock
-                      ? 'border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] opacity-60 cursor-not-allowed'
+                      ? 'border-red-200/80 dark:border-red-900/50 bg-[var(--bg-surface-muted)] opacity-60 grayscale-[35%] cursor-not-allowed'
                       : inCartQty > 0
                       ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)]'
                   }`}
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-[11px] text-[var(--text-muted)] truncate">
-                        {CATEGORY_LABELS[product.category][lang]}
-                      </span>
-                      {inCartQty > 0 && (
-                        <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)] shrink-0">
-                          ×{inCartQty}
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[11px] text-[var(--text-muted)] truncate">
+                          {CATEGORY_LABELS[product.category][lang]}
                         </span>
+                        {inCartQty > 0 && (
+                          <span className="font-mono-num text-[11px] font-bold text-[var(--accent-text)] shrink-0">
+                            ×{inCartQty}
+                          </span>
+                        )}
+                      </div>
+                      {outOfStock ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:text-red-300 whitespace-nowrap shrink-0 ${
+                            shouldBlinkLowStock ? 'low-stock-blink low-stock-blink--out' : ''
+                          }`}
+                        >
+                          <span aria-hidden="true">🔴</span>
+                          <span>{lang === 'mm' ? 'ပစ္စည်း ပြတ်' : 'Out'}</span>
+                        </span>
+                      ) : (
+                        lowStock && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/75 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0 ${
+                              shouldBlinkLowStock ? 'low-stock-blink' : ''
+                            }`}
+                          >
+                            <span aria-hidden="true">⚠️</span>
+                            <span className="font-mono-num">
+                              {lang === 'mm' ? `လက်ကျန်နည်း: ${product.stock}` : `Low: ${product.stock}`}
+                            </span>
+                          </span>
+                        )
                       )}
                     </div>
                     <h3 className="mt-1.5 text-sm font-semibold text-[var(--text-primary)] leading-snug line-clamp-2">

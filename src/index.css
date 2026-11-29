@@ -65,6 +65,50 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes lowStockBlink {
+  0%, 45% {
+    opacity: 1;
+  }
+  50%, 95% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes outOfStockBlink {
+  0%, 45% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50%, 95% {
+    opacity: 0.22;
+    transform: scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.low-stock-blink {
+  animation: lowStockBlink 1s ease-in-out infinite;
+}
+
+.low-stock-blink.low-stock-blink--out {
+  animation: outOfStockBlink 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .low-stock-blink,
+  .low-stock-blink.low-stock-blink--out {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
 /* Thermal 80mm Receipt Print Layout */
 @media print {
   body * {

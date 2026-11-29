@@ -19,6 +19,8 @@ interface InventoryViewProps {
   branches: Branch[];
   activeBranch: Branch;
   multiBranchEnabled: boolean;
+  shouldBlinkLowStock?: boolean;
+  onOpenLowStockModal?: () => void;
   lang: Language;
   onAddNew: () => void;
   onImportCsv: () => void;
@@ -33,6 +35,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   branches,
   activeBranch,
   multiBranchEnabled,
+  shouldBlinkLowStock = false,
+  onOpenLowStockModal,
   lang,
   onAddNew,
   onImportCsv,
@@ -50,14 +54,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const totalSkus = products.length;
     const totalUnits = products.reduce((sum, p) => sum + p.stock, 0);
     const totalCostValue = products.reduce((sum, p) => sum + p.stock * p.costPrice, 0);
-    const alertCount = products.filter((p) => p.stock <= p.minStock).length;
-    return { totalSkus, totalUnits, totalCostValue, alertCount };
+    const outCount = products.filter((p) => p.stock <= 0).length;
+    const alertCount = products.filter(
+      (p) => p.stock <= 0 || p.stock <= 5 || p.stock <= p.minStock
+    ).length;
+    return { totalSkus, totalUnits, totalCostValue, outCount, alertCount };
   }, [products]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
-      if (stockFilter === 'low' && (p.stock <= 0 || p.stock > p.minStock)) return false;
+      if (stockFilter === 'low' && (p.stock <= 0 || (p.stock > 5 && p.stock > p.minStock))) {
+        return false;
+      }
       if (stockFilter === 'out' && p.stock > 0) return false;
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (!q) return true;
@@ -165,19 +174,37 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             {formatMMK(stats.totalCostValue, lang)}
           </div>
         </div>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <button
+          type="button"
+          onClick={() => {
+            if (stats.alertCount > 0 && onOpenLowStockModal) {
+              onOpenLowStockModal();
+            } else {
+              setStockFilter('low');
+            }
+          }}
+          className="text-left rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+        >
           <div className="text-xs font-medium text-[var(--text-muted)]">
             {t(UI_TEXT.inventory.lowAlerts, lang)}
           </div>
           <div
             className={`mt-1.5 text-2xl font-bold font-mono-num flex items-center gap-2 ${
-              stats.alertCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-[var(--accent-text)]'
+              stats.outCount > 0
+                ? `text-red-600 dark:text-red-400 ${
+                    shouldBlinkLowStock ? 'low-stock-blink low-stock-blink--out' : ''
+                  }`
+                : stats.alertCount > 0
+                ? `text-amber-700 dark:text-amber-400 ${
+                    shouldBlinkLowStock ? 'low-stock-blink' : ''
+                  }`
+                : 'text-[var(--accent-text)]'
             }`}
           >
             <span>{stats.alertCount}</span>
             {stats.alertCount > 0 && <AlertTriangle className="w-4 h-4 shrink-0" />}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Toolbar Filters */}
@@ -254,7 +281,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               ) : (
                 filtered.map((product) => {
                   const isOut = product.stock <= 0;
-                  const isLow = !isOut && product.stock <= product.minStock;
+                  const isLow = !isOut && (product.stock <= 5 || product.stock <= product.minStock);
                   const margin =
                     product.sellPrice > 0
                       ? Math.round(((product.sellPrice - product.costPrice) / product.sellPrice) * 100)
@@ -309,17 +336,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           </div>
                         )}
                         {(isOut || isLow) && (
-                          <div
-                            className={`text-[11px] font-medium ${
+                          <span
+                            className={`mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${
                               isOut
-                                ? 'text-red-600 dark:text-red-400'
-                                : 'text-amber-700 dark:text-amber-400'
+                                ? `border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/75 text-red-700 dark:text-red-300 ${
+                                    shouldBlinkLowStock ? 'low-stock-blink low-stock-blink--out' : ''
+                                  }`
+                                : `border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/75 text-amber-800 dark:text-amber-300 ${
+                                    shouldBlinkLowStock ? 'low-stock-blink' : ''
+                                  }`
                             }`}
                           >
-                            {isOut
-                              ? t(UI_TEXT.pos.outOfStock, lang)
-                              : t(UI_TEXT.pos.lowStock, lang)}
-                          </div>
+                            <span aria-hidden="true">{isOut ? '🔴' : '⚠️'}</span>
+                            <span>
+                              {isOut
+                                ? lang === 'mm'
+                                  ? 'ပစ္စည်း ပြတ်'
+                                  : t(UI_TEXT.pos.outOfStock, lang)
+                                : lang === 'mm'
+                                ? `လက်ကျန်နည်း: ${product.stock}`
+                                : t(UI_TEXT.pos.lowStock, lang)}
+                            </span>
+                          </span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">

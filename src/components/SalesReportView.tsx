@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, Download, FileText, RotateCcw } from 'lucide-react';
 import { PAYMENT_LABELS, UI_TEXT, t } from '../i18n/translations';
-import { Branch, Language, PaymentMethod, Sale } from '../types/pos';
+import { Branch, Language, PaymentMethod, Product, Sale } from '../types/pos';
 import { downloadCSV, formatDateTime, formatMMK } from '../utils/formatters';
 import { hasReturnableItems } from './SaleReversalModal';
 
@@ -10,6 +10,9 @@ interface SalesReportViewProps {
   branches: Branch[];
   activeBranch: Branch;
   multiBranchEnabled: boolean;
+  lowStockProducts?: Product[];
+  shouldBlinkLowStock?: boolean;
+  onOpenLowStockModal?: () => void;
   lang: Language;
   isOffline: boolean;
   onViewReceipt: (sale: Sale) => void;
@@ -23,6 +26,9 @@ export const SalesReportView: React.FC<SalesReportViewProps> = ({
   branches,
   activeBranch,
   multiBranchEnabled,
+  lowStockProducts = [],
+  shouldBlinkLowStock = false,
+  onOpenLowStockModal,
   lang,
   isOffline,
   onViewReceipt,
@@ -460,6 +466,76 @@ export const SalesReportView: React.FC<SalesReportViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Dashboard Low Stock / Out of Stock List */}
+      {lowStockProducts.length > 0 && (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              {lang === 'mm'
+                ? '⚠️ လက်ကျန်နည်း / ပြတ်နေသော ပစ္စည်းများ'
+                : '⚠️ Low & Out-of-Stock Dashboard Alerts'}
+            </h2>
+            {onOpenLowStockModal && (
+              <button
+                type="button"
+                onClick={onOpenLowStockModal}
+                className="text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+              >
+                {lang === 'mm' ? 'စာရင်းအပြည့်ကြည့်ရန်' : 'View Full List'}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {lowStockProducts.slice(0, 6).map((item) => {
+              const isOut = item.stock <= 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onOpenLowStockModal?.()}
+                  className={`text-left rounded-lg border px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer ${
+                    isOut
+                      ? `border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 ${
+                          shouldBlinkLowStock ? 'low-stock-blink low-stock-blink--out' : ''
+                        }`
+                      : `border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 ${
+                          shouldBlinkLowStock ? 'low-stock-blink' : ''
+                        }`
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {lang === 'mm' ? item.nameMm : item.nameEn}
+                    </div>
+                    <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                      {item.sku}
+                    </div>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                      isOut
+                        ? 'bg-red-600 text-white'
+                        : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    <span aria-hidden="true">{isOut ? '🔴' : '⚠️'}</span>
+                    <span>
+                      {isOut
+                        ? lang === 'mm'
+                          ? 'ပစ္စည်း ပြတ်'
+                          : 'Out'
+                        : lang === 'mm'
+                        ? `လက်ကျန်နည်း: ${item.stock}`
+                        : `Low: ${item.stock}`}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Detailed Invoice Table */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">

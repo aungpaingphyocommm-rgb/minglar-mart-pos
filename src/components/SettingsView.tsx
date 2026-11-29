@@ -68,6 +68,10 @@ interface SettingsViewProps {
     error: string | null;
   };
   showingProductsCount: number;
+  lowStockBlinkEnabled: boolean;
+  lowStockBlinkSnoozed: boolean;
+  onToggleLowStockBlink: (enabled: boolean) => void;
+  onResumeLowStockBlink: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -103,6 +107,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   authUser,
   firestoreMeta,
   showingProductsCount,
+  lowStockBlinkEnabled,
+  lowStockBlinkSnoozed,
+  onToggleLowStockBlink,
+  onResumeLowStockBlink,
 }) => {
   const [form, setForm] = useState<StoreSettings>(settings);
   const [statusMsg, setStatusMsg] = useState('');
@@ -444,6 +452,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <Moon className="w-3.5 h-3.5" />
               <span>{lang === 'mm' ? 'အမှောင် (Dark)' : 'Dark Mode'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Low Stock Blink Alert Toggle */}
+        <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              {lang === 'mm'
+                ? 'လက်ကျန်နည်း သတိပေးချက် မှိတ်တုတ် ဖွင့်/ပိတ်'
+                : 'Low Stock Blinking Alert (On / Off)'}
+            </h3>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              {lang === 'mm'
+                ? 'လက်ကျန်နည်း/ပြတ် ပစ္စည်းများကို မှိတ်တုတ်အချက်ပြမှုဖြင့် သတိပေးမည် (Reduce Motion ဖွင့်ထားပါက အလိုအလျောက်ငြိမ်နေမည်)'
+                : 'Blink low and out-of-stock badges gently (automatically respects device Reduce Motion settings)'}
+            </p>
+            {lowStockBlinkEnabled && lowStockBlinkSnoozed && (
+              <button
+                type="button"
+                onClick={onResumeLowStockBlink}
+                className="mt-1.5 text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+              >
+                {lang === 'mm'
+                  ? '⏸️ ၁၀ မိနစ် ခေတ္တရပ်ထားသည် — ယခုပြန်ဖွင့်မည်'
+                  : '⏸️ Paused for 10 mins — Resume blinking now'}
+              </button>
+            )}
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] shrink-0 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => onToggleLowStockBlink(true)}
+              className={`px-3.5 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                lowStockBlinkEnabled
+                  ? 'bg-[var(--accent-primary)] text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {lang === 'mm' ? 'ဖွင့် (ON)' : 'ON'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleLowStockBlink(false)}
+              className={`px-3.5 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                !lowStockBlinkEnabled
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {lang === 'mm' ? 'ပိတ် (OFF)' : 'OFF'}
             </button>
           </div>
         </div>

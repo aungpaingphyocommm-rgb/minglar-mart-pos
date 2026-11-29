@@ -20,6 +20,7 @@ import { BranchFormModal } from './components/BranchFormModal';
 import { BranchTransferModal } from './components/BranchTransferModal';
 import { CsvImportModal } from './components/CsvImportModal';
 import { InventoryView } from './components/InventoryView';
+import { LowStockModal } from './components/LowStockModal';
 import { PosView } from './components/PosView';
 import { ProductFormModal } from './components/ProductFormModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -105,6 +106,9 @@ import {
 import { CsvImportCandidate } from './utils/csvParser';
 
 const THEME_CACHE_KEY = 'mingalar_pos_theme';
+const LOW_STOCK_BLINK_KEY = 'mingalar_pos_low_stock_blink';
+const LOW_STOCK_SNOOZE_KEY = 'mingalar_pos_low_stock_snooze_until';
+const LOW_STOCK_SNOOZE_MS = 10 * 60 * 1000;
 
 export default function App() {
   const isBrowserOnline = useOnlineStatus();
@@ -127,6 +131,24 @@ export default function App() {
       return 'light';
     }
   });
+  const [lowStockBlinkEnabled, setLowStockBlinkEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(LOW_STOCK_BLINK_KEY);
+      return saved === 'false' ? false : true;
+    } catch {
+      return true;
+    }
+  });
+  const [lowStockSnoozedUntil, setLowStockSnoozedUntil] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(LOW_STOCK_SNOOZE_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      return Number.isFinite(parsed) && parsed > Date.now() ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [lowStockModalOpen, setLowStockModalOpen] = useState(false);
 
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [lastSaleStockMsg, setLastSaleStockMsg] = useState<string | null>(null);
@@ -476,10 +498,74 @@ export default function App() {
     return unsyncedSales + unsyncedMovs;
   }, [sales, movements]);
 
-  const lowStockCount = useMemo(
-    () => branchProducts.filter((p) => p.stock <= p.minStock).length,
+  const lowStockAlertProducts = useMemo(
+    () =>
+      branchProducts.filter(
+        (p) => p.stock <= 0 || p.stock <= 5 || p.stock <= p.minStock
+      ),
     [branchProducts]
   );
+
+  const outOfStockCount = useMemo(
+    () => lowStockAlertProducts.filter((p) => p.stock <= 0).length,
+    [lowStockAlertProducts]
+  );
+
+  const lowStockCount = lowStockAlertProducts.length;
+  const isBlinkSnoozed = Boolean(lowStockSnoozedUntil && lowStockSnoozedUntil > Date.now());
+  const shouldBlinkLowStock = lowStockBlinkEnabled && !isBlinkSnoozed && lowStockCount > 0;
+
+  useEffect(() => {
+    if (!lowStockSnoozedUntil) return;
+    const remaining = lowStockSnoozedUntil - Date.now();
+    if (remaining <= 0) {
+      setLowStockSnoozedUntil(null);
+      try {
+        localStorage.removeItem(LOW_STOCK_SNOOZE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setLowStockSnoozedUntil(null);
+      try {
+        localStorage.removeItem(LOW_STOCK_SNOOZE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [lowStockSnoozedUntil]);
+
+  const handleOpenLowStockModal = useCallback(() => {
+    const until = Date.now() + LOW_STOCK_SNOOZE_MS;
+    setLowStockSnoozedUntil(until);
+    try {
+      localStorage.setItem(LOW_STOCK_SNOOZE_KEY, String(until));
+    } catch {
+      // Ignore storage errors
+    }
+    setLowStockModalOpen(true);
+  }, []);
+
+  const handleToggleLowStockBlink = useCallback((enabled: boolean) => {
+    setLowStockBlinkEnabled(enabled);
+    try {
+      localStorage.setItem(LOW_STOCK_BLINK_KEY, String(enabled));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleResumeLowStockBlink = useCallback(() => {
+    setLowStockSnoozedUntil(null);
+    try {
+      localStorage.removeItem(LOW_STOCK_SNOOZE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     if (!isOffline && pendingSyncCount > 0) {
@@ -1137,12 +1223,23 @@ export default function App() {
               <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
               <button
                 type="button"
-                onClick={() => setActiveTab('inventory')}
-                className="font-medium text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                onClick={handleOpenLowStockModal}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-bold cursor-pointer ${
+                  outOfStockCount > 0
+                    ? `border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 ${
+                        shouldBlinkLowStock ? 'low-stock-blink low-stock-blink--out' : ''
+                      }`
+                    : `border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 ${
+                        shouldBlinkLowStock ? 'low-stock-blink' : ''
+                      }`
+                }`}
               >
-                {lang === 'mm'
-                  ? `လက်ကျန်နည်း/ပြတ် ပစ္စည်း ${lowStockCount} မျိုး`
-                  : `${lowStockCount} low/out-of-stock items`}
+                <span aria-hidden="true">{outOfStockCount > 0 ? '🔴' : '⚠️'}</span>
+                <span>
+                  {lang === 'mm'
+                    ? `လက်ကျန်နည်း/ပြတ် ပစ္စည်း ${lowStockCount} မျိုး`
+                    : `${lowStockCount} low/out-of-stock items`}
+                </span>
               </button>
             </>
           )}
@@ -1253,6 +1350,10 @@ export default function App() {
             storeName={lang === 'mm' ? settings.storeNameMm : settings.storeNameEn}
             activeBranch={activeBranch}
             multiBranchEnabled={multiBranchEnabled}
+            lowStockAlertCount={lowStockCount}
+            outOfStockAlertCount={outOfStockCount}
+            shouldBlinkLowStock={shouldBlinkLowStock}
+            onOpenLowStockModal={handleOpenLowStockModal}
             lang={lang}
             onCompleteSale={handleCompleteSale}
             onOpenReversal={() => setReversalModalState({ isOpen: true, initialSale: null })}
@@ -1263,6 +1364,8 @@ export default function App() {
             branches={branches}
             activeBranch={activeBranch}
             multiBranchEnabled={multiBranchEnabled}
+            shouldBlinkLowStock={shouldBlinkLowStock}
+            onOpenLowStockModal={handleOpenLowStockModal}
             lang={lang}
             onAddNew={() => {
               setEditingProduct(null);
@@ -1291,6 +1394,9 @@ export default function App() {
             branches={branches}
             activeBranch={activeBranch}
             multiBranchEnabled={multiBranchEnabled}
+            lowStockProducts={lowStockAlertProducts}
+            shouldBlinkLowStock={shouldBlinkLowStock}
+            onOpenLowStockModal={handleOpenLowStockModal}
             lang={lang}
             isOffline={isOffline}
             onViewReceipt={(sale) => setReceiptSale(sale)}
@@ -1343,6 +1449,10 @@ export default function App() {
             }
             firestoreMeta={firestoreMeta}
             showingProductsCount={branchProducts.length}
+            lowStockBlinkEnabled={lowStockBlinkEnabled}
+            lowStockBlinkSnoozed={isBlinkSnoozed}
+            onToggleLowStockBlink={handleToggleLowStockBlink}
+            onResumeLowStockBlink={handleResumeLowStockBlink}
           />
         )}
       </main>
@@ -1418,6 +1528,18 @@ export default function App() {
           setEditingBranch(null);
         }}
         onSave={handleSaveBranch}
+      />
+
+      <LowStockModal
+        isOpen={lowStockModalOpen}
+        products={lowStockAlertProducts}
+        activeBranch={activeBranch}
+        multiBranchEnabled={multiBranchEnabled}
+        lang={lang}
+        isSnoozed={isBlinkSnoozed}
+        onClose={() => setLowStockModalOpen(false)}
+        onRestock={(prod) => setRestockProduct(prod)}
+        onOpenInventory={() => setActiveTab('inventory')}
       />
     </div>
   );
